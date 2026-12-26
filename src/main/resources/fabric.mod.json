@@ -1,0 +1,45 @@
+{
+	"schemaVersion": 1,
+	"id": "twodchessmod",
+	"version": "${version}",
+	"name": "2D Chess Mod",
+	"description": "This is an example description! Tell everyone what your mod is about!",
+	"authors": [
+		"Me!"
+	],
+	"contact": {
+		"homepage": "https://fabricmc.net/",
+		"sources": "https://github.com/FabricMC/fabric-example-mod"
+	},
+	"license": "CC0-1.0",
+	"icon": "assets/twodchessmod/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"io.github.hex00.twodchessmod.TwoDChessMod"
+		],
+		"client": [
+			"io.github.hex00.twodchessmod.client.TwoDChessModClient"
+		],
+		"modmenu": [
+			"io.github.hex00.twodchessmod.client.ModMenuIntegration"
+		]
+	},
+	"mixins": [
+		"twodchessmod.mixins.json",
+		{
+			"config": "twodchessmod.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~1.21.1",
+		"java": ">=21",
+		"fabric-api": "*"
+	},
+	"suggests": {
+		"modmenu": "*",
+		"cloth-config": "*"
+	}
+}

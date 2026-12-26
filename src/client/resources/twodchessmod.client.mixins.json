@@ -1,0 +1,14 @@
+{
+	"required": true,
+	"package": "io.github.hex00.twodchessmod.client.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+      "PlayerTabOverlayMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}
