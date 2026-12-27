@@ -26,6 +26,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import io.github.hex00.twodchessmod.network.ChessIgnoreSyncS2CPayload;
+import io.github.hex00.twodchessmod.network.VoteCloseS2CPayload;
+import io.github.hex00.twodchessmod.network.VoteStateS2CPayload;
+import io.github.hex00.twodchessmod.network.ChessInviteReceivedS2CPayload;
+import io.github.hex00.twodchessmod.network.ChessInviteRemovedS2CPayload;
+import java.util.Iterator;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -94,7 +99,12 @@ public final class ChessServerManager {
     }
 
     private static final Map<UUID, ActiveMatch> ACTIVE_MATCHES = new HashMap<>();
+    private static final Map<UUID, VotingSession> VOTING_SESSIONS = new HashMap<>();
     private static final Map<InviteKey, PendingInvite> PENDING_INVITES = new HashMap<>();
+
+    private static boolean isPlayerBusy(UUID playerId) {
+        return ACTIVE_MATCHES.containsKey(playerId) || VOTING_SESSIONS.containsKey(playerId);
+    }
     private static final Map<UUID, ActiveMatch> SPECTATING_MATCHES = new HashMap<>();
     private static final UUID EMPTY_UUID = new UUID(0L, 0L);
     private static int pendingSyncTicks = -1;
@@ -106,6 +116,7 @@ public final class ChessServerManager {
     }
 
     public static void clearAll() {
+        VOTING_SESSIONS.clear();
         LAST_INVITE_GLOBAL.clear();
         LAST_INVITE_TO_TARGET.clear();
         PRIVACY_SETTINGS.clear();
@@ -125,6 +136,15 @@ public final class ChessServerManager {
         } else if (pendingSyncTicks == 0) {
             pendingSyncTicks = -1;
             broadcastPlayerList(server, null);
+        }
+        if (!VOTING_SESSIONS.isEmpty()) {
+            long now = System.currentTimeMillis();
+            Set<VotingSession> uniqueVotes = new HashSet<>(VOTING_SESSIONS.values());
+            for (VotingSession session : uniqueVotes) {
+                if (session.isExpired(now)) {
+                    resolveVotingSession(server, session);
+                }
+            }
         }
         if (ACTIVE_MATCHES.isEmpty()) {
             return;
@@ -253,6 +273,14 @@ public final class ChessServerManager {
                 oppUuid = id.equals(match.whitePlayer) ? match.blackPlayer : match.whitePlayer;
                 ServerPlayer opp = server.getPlayerList().getPlayer(oppUuid);
                 oppName = opp != null ? opp.getScoreboardName() : "";
+            } else {
+                VotingSession voting = VOTING_SESSIONS.get(id);
+                if (voting != null) {
+                    status = PlayerListSyncS2CPayload.ChessStatus.IN_GAME;
+                    oppUuid = voting.getOpponent(id);
+                    ServerPlayer opp = server.getPlayerList().getPlayer(oppUuid);
+                    oppName = opp != null ? opp.getScoreboardName() : "";
+                }
             }
             entries.add(new PlayerListSyncS2CPayload.PlayerEntry(id, p.getScoreboardName(), hasMod, status, oppName, oppUuid));
         }
@@ -373,13 +401,13 @@ public final class ChessServerManager {
             return 0;
         }
 
-        if (ACTIVE_MATCHES.containsKey(inviter.getUUID())) {
+        if (isPlayerBusy(inviter.getUUID())) {
             reportFailure(inviter, source, "message.twodchessmod.already_in_match",
                     "You are already in an active chess match.", "");
             return 0;
         }
 
-        if (ACTIVE_MATCHES.containsKey(target.getUUID())) {
+        if (isPlayerBusy(target.getUUID())) {
             reportFailure(inviter, source, "message.twodchessmod.target_in_match",
                     "Player %s is already in an active chess match.", target.getScoreboardName());
             return 0;
@@ -482,6 +510,11 @@ public final class ChessServerManager {
         );
 
         target.sendSystemMessage(inviteMsg.append(" ").append(acceptBtn).append(" ").append(declineBtn));
+        sendSafe(target, new ChessInviteReceivedS2CPayload(
+                inviter.getUUID(),
+                inviter.getScoreboardName(),
+                INVITE_TTL_MILLIS
+        ));
         return 1;
     }
 
@@ -492,6 +525,151 @@ public final class ChessServerManager {
             return 0;
         }
         return accept(server, target, inviter, null);
+    }
+
+    public static void handleVoteSelect(MinecraftServer server, ServerPlayer player, TimeControl time, Side side) {
+        VotingSession session = VOTING_SESSIONS.get(player.getUUID());
+        if (session == null) {
+            return;
+        }
+        VotingSession.PlayerVote vote = session.getVote(player.getUUID());
+        if (vote == null || vote.ready) {
+            return;
+        }
+        boolean changed = false;
+        if (time != null && time.isTimed() && vote.time != time) {
+            vote.time = time;
+            changed = true;
+        }
+        if (side != null && vote.side != side) {
+            vote.side = side;
+            changed = true;
+        }
+        if (changed) {
+            sendVoteState(server, session);
+        }
+    }
+
+    public static void handleVoteReady(MinecraftServer server, ServerPlayer player) {
+        VotingSession session = VOTING_SESSIONS.get(player.getUUID());
+        if (session == null) {
+            return;
+        }
+        VotingSession.PlayerVote vote = session.getVote(player.getUUID());
+        if (vote == null || vote.ready || vote.time == null || vote.side == null) {
+            return;
+        }
+        vote.ready = true;
+        if (session.areBothReady()) {
+            resolveVotingSession(server, session);
+        } else {
+            sendVoteState(server, session);
+        }
+    }
+
+    public static void handleVoteCancel(MinecraftServer server, ServerPlayer player) {
+        VotingSession session = VOTING_SESSIONS.get(player.getUUID());
+        if (session == null) {
+            return;
+        }
+        VOTING_SESSIONS.remove(session.playerA);
+        VOTING_SESSIONS.remove(session.playerB);
+
+        UUID oppId = session.getOpponent(player.getUUID());
+        ServerPlayer opp = server.getPlayerList().getPlayer(oppId);
+        sendSafe(player, new VoteCloseS2CPayload(
+                "message.twodchessmod.vote_cancelled_self",
+                "You left the match voting.",
+                ""
+        ));
+        if (opp != null) {
+            sendSafe(opp, new VoteCloseS2CPayload(
+                    "message.twodchessmod.vote_cancelled_opponent",
+                    "%s cancelled the match voting.",
+                    player.getScoreboardName()
+            ));
+        }
+        broadcastPlayerList(server, null);
+    }
+
+    private static void sendVoteState(MinecraftServer server, VotingSession session) {
+        ServerPlayer pA = server.getPlayerList().getPlayer(session.playerA);
+        ServerPlayer pB = server.getPlayerList().getPlayer(session.playerB);
+        if (pA == null || pB == null) {
+            return;
+        }
+        long remainingMs = session.getRemainingMs(System.currentTimeMillis());
+        sendSafe(pA, new VoteStateS2CPayload(
+                pB.getUUID(), pB.getScoreboardName(), remainingMs,
+                session.voteA.time, session.voteA.side, session.voteA.ready,
+                session.voteB.time, session.voteB.side, session.voteB.ready
+        ));
+        sendSafe(pB, new VoteStateS2CPayload(
+                pA.getUUID(), pA.getScoreboardName(), remainingMs,
+                session.voteB.time, session.voteB.side, session.voteB.ready,
+                session.voteA.time, session.voteA.side, session.voteA.ready
+        ));
+    }
+
+    private static void resolveVotingSession(MinecraftServer server, VotingSession session) {
+        VOTING_SESSIONS.remove(session.playerA);
+        VOTING_SESSIONS.remove(session.playerB);
+
+        ServerPlayer pA = server.getPlayerList().getPlayer(session.playerA);
+        ServerPlayer pB = server.getPlayerList().getPlayer(session.playerB);
+        if (!hasMod(pA) || !hasMod(pB)) {
+            VoteCloseS2CPayload close = new VoteCloseS2CPayload(
+                    "message.twodchessmod.vote_cancelled_disconnect",
+                    "Opponent disconnected during voting.",
+                    ""
+            );
+            sendSafe(pA, close);
+            sendSafe(pB, close);
+            broadcastPlayerList(server, null);
+            return;
+        }
+
+        TimeControl chosenTime = session.resolveTime();
+        if (chosenTime == null) {
+            VoteCloseS2CPayload close = new VoteCloseS2CPayload(
+                    "message.twodchessmod.vote_failed_no_time",
+                    "Could not start match: neither player chose a time control.",
+                    ""
+            );
+            sendSafe(pA, close);
+            sendSafe(pB, close);
+            broadcastPlayerList(server, null);
+            return;
+        }
+
+        UUID whiteId = session.resolveWhitePlayer();
+        ServerPlayer white = whiteId.equals(session.playerA) ? pA : pB;
+        ServerPlayer black = whiteId.equals(session.playerA) ? pB : pA;
+
+        long startNow = System.currentTimeMillis();
+        ActiveMatch match = new ActiveMatch(white.getUUID(), black.getUUID(), chosenTime, startNow);
+        ACTIVE_MATCHES.put(white.getUUID(), match);
+        ACTIVE_MATCHES.put(black.getUUID(), match);
+
+        String fen = match.board.getFen();
+        sendSafe(white, new ChessMatchStartS2CPayload(
+                black.getScoreboardName(), true, fen,
+                match.whiteTimeMs, match.blackTimeMs, match.incrementMs, match.lastMoveTimestampMs
+        ));
+        sendSafe(black, new ChessMatchStartS2CPayload(
+                white.getScoreboardName(), false, fen,
+                match.whiteTimeMs, match.blackTimeMs, match.incrementMs, match.lastMoveTimestampMs
+        ));
+
+        Component startMsg = Component.translatableWithFallback(
+                "message.twodchessmod.match_started",
+                "Chess match started: %s (White) vs %s (Black).",
+                white.getScoreboardName(),
+                black.getScoreboardName()
+        );
+        white.sendSystemMessage(startMsg);
+        black.sendSystemMessage(startMsg);
+        broadcastPlayerList(server, null);
     }
 
     public static int accept(
@@ -521,61 +699,28 @@ public final class ChessServerManager {
             return 0;
         }
 
-        if (ACTIVE_MATCHES.containsKey(target.getUUID())) {
+        if (isPlayerBusy(target.getUUID())) {
             reportFailure(target, source, "message.twodchessmod.already_in_match",
                     "You are already in an active chess match.", "");
             return 0;
         }
-        if (ACTIVE_MATCHES.containsKey(inviter.getUUID())) {
+        if (isPlayerBusy(inviter.getUUID())) {
             reportFailure(target, source, "message.twodchessmod.target_in_match",
                     "Player %s is already in an active chess match.", inviter.getScoreboardName());
             return 0;
         }
 
-        removeInvitesInvolving(inviter.getUUID());
-        removeInvitesInvolving(target.getUUID());
+        removeInvitesInvolving(server, inviter.getUUID());
+        removeInvitesInvolving(server, target.getUUID());
 
-        boolean inviterIsWhite = ThreadLocalRandom.current().nextBoolean();
-        ServerPlayer white = inviterIsWhite ? inviter : target;
-        ServerPlayer black = inviterIsWhite ? target : inviter;
+        leaveSpectate(server, inviter);
+        leaveSpectate(server, target);
 
-        leaveSpectate(server, white);
-        leaveSpectate(server, black);
+        VotingSession session = new VotingSession(inviter.getUUID(), target.getUUID(), System.currentTimeMillis());
+        VOTING_SESSIONS.put(inviter.getUUID(), session);
+        VOTING_SESSIONS.put(target.getUUID(), session);
 
-        long startNow = System.currentTimeMillis();
-        ActiveMatch match = new ActiveMatch(white.getUUID(), black.getUUID(), invite.timeControl(), startNow);
-        ACTIVE_MATCHES.put(white.getUUID(), match);
-        ACTIVE_MATCHES.put(black.getUUID(), match);
-
-        String fen = match.board.getFen();
-        sendSafe(white, new ChessMatchStartS2CPayload(
-                black.getScoreboardName(),
-                true,
-                fen,
-                match.whiteTimeMs,
-                match.blackTimeMs,
-                match.incrementMs,
-                match.lastMoveTimestampMs
-        ));
-        sendSafe(black, new ChessMatchStartS2CPayload(
-                white.getScoreboardName(),
-                false,
-                fen,
-                match.whiteTimeMs,
-                match.blackTimeMs,
-                match.incrementMs,
-                match.lastMoveTimestampMs
-        ));
-
-        Component startMsg = Component.translatableWithFallback(
-                "message.twodchessmod.match_started",
-                "Chess match started: %s (White) vs %s (Black).",
-                white.getScoreboardName(),
-                black.getScoreboardName()
-        );
-        white.sendSystemMessage(startMsg);
-        black.sendSystemMessage(startMsg);
-
+        sendVoteState(server, session);
         broadcastPlayerList(server, null);
         return 1;
     }
@@ -583,9 +728,15 @@ public final class ChessServerManager {
     public static int declineByName(MinecraftServer server, ServerPlayer target, String inviterName) {
         ServerPlayer inviter = server.getPlayerList().getPlayerByName(inviterName);
         if (inviter == null) {
-            PENDING_INVITES.entrySet().removeIf(e ->
-                    e.getKey().targetId().equals(target.getUUID())
-                            && e.getValue().inviterName().equalsIgnoreCase(inviterName));
+            Iterator<Map.Entry<InviteKey, PendingInvite>> it = PENDING_INVITES.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<InviteKey, PendingInvite> e = it.next();
+                if (e.getKey().targetId().equals(target.getUUID())
+                        && e.getValue().inviterName().equalsIgnoreCase(inviterName)) {
+                    it.remove();
+                    sendSafe(target, new ChessInviteRemovedS2CPayload(e.getKey().inviterId(), false));
+                }
+            }
             return 0;
         }
         return decline(server, target, inviter, null);
@@ -606,6 +757,8 @@ public final class ChessServerManager {
                     "No active challenge from %s.", inviter.getScoreboardName());
             return 0;
         }
+
+        sendSafe(target, new ChessInviteRemovedS2CPayload(inviter.getUUID(), false));
 
         Component targetMsg = Component.translatableWithFallback(
                 "message.twodchessmod.invite_declined_target",
@@ -936,7 +1089,20 @@ public final class ChessServerManager {
         PRIVACY_SETTINGS.remove(player.getUUID());
         LAST_INVITE_GLOBAL.remove(player.getUUID());
         leaveSpectate(server, player);
-        removeInvitesInvolving(player.getUUID());
+        removeInvitesInvolving(server, player.getUUID());
+        VotingSession voting = VOTING_SESSIONS.remove(player.getUUID());
+        if (voting != null) {
+            UUID oppId = voting.getOpponent(player.getUUID());
+            VOTING_SESSIONS.remove(oppId);
+            ServerPlayer opp = server.getPlayerList().getPlayer(oppId);
+            if (opp != null) {
+                sendSafe(opp, new VoteCloseS2CPayload(
+                        "message.twodchessmod.vote_cancelled_disconnect",
+                        "%s disconnected during voting.",
+                        player.getScoreboardName()
+                ));
+            }
+        }
 
         ActiveMatch match = ACTIVE_MATCHES.get(player.getUUID());
         if (match == null || match.finished) {
@@ -1001,7 +1167,7 @@ public final class ChessServerManager {
                     "You need 2D Chess Mod installed to play online.", "");
             return 0;
         }
-        if (ACTIVE_MATCHES.containsKey(spectator.getUUID())) {
+        if (isPlayerBusy(spectator.getUUID())) {
             reportFailure(spectator, source, "message.twodchessmod.already_in_match",
                     "You are already in an active chess match.", "");
             return 0;
@@ -1056,9 +1222,21 @@ public final class ChessServerManager {
         ACTIVE_MATCHES.remove(match.blackPlayer);
     }
 
-    private static void removeInvitesInvolving(UUID playerId) {
-        PENDING_INVITES.entrySet().removeIf(entry ->
-                entry.getKey().inviterId().equals(playerId) || entry.getKey().targetId().equals(playerId));
+    private static void removeInvitesInvolving(MinecraftServer server, UUID playerId) {
+        Iterator<Map.Entry<InviteKey, PendingInvite>> it = PENDING_INVITES.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<InviteKey, PendingInvite> entry = it.next();
+            InviteKey key = entry.getKey();
+            if (key.inviterId().equals(playerId) || key.targetId().equals(playerId)) {
+                it.remove();
+                if (server != null) {
+                    ServerPlayer targetPlayer = server.getPlayerList().getPlayer(key.targetId());
+                    if (targetPlayer != null) {
+                        sendSafe(targetPlayer, new ChessInviteRemovedS2CPayload(key.inviterId(), false));
+                    }
+                }
+            }
+        }
     }
 
     private static boolean hasMod(ServerPlayer player) {

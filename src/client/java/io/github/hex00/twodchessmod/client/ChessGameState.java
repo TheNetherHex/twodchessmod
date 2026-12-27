@@ -21,6 +21,7 @@ import io.github.hex00.twodchessmod.network.ChessResignC2SPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import io.github.hex00.twodchessmod.network.ChessInviteResponseC2SPayload;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -84,10 +85,20 @@ public class ChessGameState {
     private Move pendingOnlineMove;
     private boolean suppressNextOnlineAnimation = false;
     private Component onlineNotice;
+    private long inviteGlobalUntilMs = 0L;
+    private final Map<String, Long> inviteTargetUntilMs = new HashMap<>();
+    private record IncomingInvite(UUID inviterUuid, String inviterName, long expiresAtClientMs) {
+    }
+
+    private final Map<UUID, IncomingInvite> incomingInvites = new HashMap<>();
+    private String lastOptimisticInviteTarget = "";
 
     // Контроль времени и предложение ничьей в онлайне
     private TimeControl selectedTimeControl = TimeControl.UNLIMITED;
+    private TimeControl localGameTimeControl = TimeControl.UNLIMITED;
+    private String onlinePgnTimeControl = "-";
     private boolean onlineTimed = false;
+    private boolean onlineLowTimePlayed = false;
     private long onlineWhiteTimeMs = 0L;
     private long onlineBlackTimeMs = 0L;
     private long onlineClockSyncNanos = 0L;
@@ -105,6 +116,8 @@ public class ChessGameState {
 
     // Локальный контроль времени (vs Bot / Local 2P)
     private boolean localTimed = false;
+    private boolean localLowTimeWhitePlayed = false;
+    private boolean localLowTimeBlackPlayed = false;
     private long localWhiteTimeMs = 0L;
     private long localBlackTimeMs = 0L;
     private long localIncrementMs = 0L;
@@ -182,6 +195,9 @@ public class ChessGameState {
 
     private void initLocalClocks() {
         TimeControl tc = this.selectedTimeControl != null ? this.selectedTimeControl : TimeControl.UNLIMITED;
+        this.localLowTimeWhitePlayed = false;
+        this.localLowTimeBlackPlayed = false;
+        this.localGameTimeControl = tc;
         this.localTimed = tc.isTimed();
         if (this.localTimed) {
             this.localWhiteTimeMs = tc.getInitialTimeMs();
@@ -197,6 +213,23 @@ public class ChessGameState {
 
     public void onLocalScreenOpened() {
         this.localClockLastTickNanos = System.nanoTime();
+    }
+
+    public void tickClocks() {
+        if (mode == GameMode.ONLINE) {
+            if (!onlineActive || !onlineTimed || onlineFinished || onlineSpectating) {
+                return;
+            }
+            if (onlineBoard.getSideToMove() == onlineMySide && !onlineLowTimePlayed) {
+                long rem = getOnlineRemainingTimeMs(onlineMySide);
+                if (rem > 0L && rem < 10_000L) {
+                    onlineLowTimePlayed = true;
+                    ChessSounds.playLowTime();
+                }
+            }
+            return;
+        }
+        tickLocalClock();
     }
 
     public void tickLocalClock() {
@@ -221,11 +254,57 @@ public class ChessGameState {
         Side activeSide = localBoard.getSideToMove();
         if (activeSide == Side.WHITE) {
             this.localWhiteTimeMs = Math.max(0L, this.localWhiteTimeMs - elapsedMs);
+            if (activeSide == Side.WHITE) {
+                this.localWhiteTimeMs = Math.max(0L, this.localWhiteTimeMs - elapsedMs);
+                if (!localLowTimeWhitePlayed && this.localWhiteTimeMs > 0L && this.localWhiteTimeMs < 10_000L) {
+                    localLowTimeWhitePlayed = true;
+                    if (mode != GameMode.VS_BOT || humanSide == Side.WHITE) {
+                        ChessSounds.playLowTime();
+                    }
+                }
+                if (this.localWhiteTimeMs <= 0L) {
+                    triggerLocalTimeout(Side.WHITE);
+                }
+            } else {
+                this.localBlackTimeMs = Math.max(0L, this.localBlackTimeMs - elapsedMs);
+                if (!localLowTimeBlackPlayed && this.localBlackTimeMs > 0L && this.localBlackTimeMs < 10_000L) {
+                    localLowTimeBlackPlayed = true;
+                    if (mode != GameMode.VS_BOT || humanSide == Side.BLACK) {
+                        ChessSounds.playLowTime();
+                    }
+                }
+                if (this.localBlackTimeMs <= 0L) {
+                    triggerLocalTimeout(Side.BLACK);
+                }
+            }
             if (this.localWhiteTimeMs <= 0L) {
                 triggerLocalTimeout(Side.WHITE);
             }
         } else {
             this.localBlackTimeMs = Math.max(0L, this.localBlackTimeMs - elapsedMs);
+            if (activeSide == Side.WHITE) {
+                this.localWhiteTimeMs = Math.max(0L, this.localWhiteTimeMs - elapsedMs);
+                if (!localLowTimeWhitePlayed && this.localWhiteTimeMs > 0L && this.localWhiteTimeMs < 10_000L) {
+                    localLowTimeWhitePlayed = true;
+                    if (mode != GameMode.VS_BOT || humanSide == Side.WHITE) {
+                        ChessSounds.playLowTime();
+                    }
+                }
+                if (this.localWhiteTimeMs <= 0L) {
+                    triggerLocalTimeout(Side.WHITE);
+                }
+            } else {
+                this.localBlackTimeMs = Math.max(0L, this.localBlackTimeMs - elapsedMs);
+                if (!localLowTimeBlackPlayed && this.localBlackTimeMs > 0L && this.localBlackTimeMs < 10_000L) {
+                    localLowTimeBlackPlayed = true;
+                    if (mode != GameMode.VS_BOT || humanSide == Side.BLACK) {
+                        ChessSounds.playLowTime();
+                    }
+                }
+                if (this.localBlackTimeMs <= 0L) {
+                    triggerLocalTimeout(Side.BLACK);
+                }
+            }
             if (this.localBlackTimeMs <= 0L) {
                 triggerLocalTimeout(Side.BLACK);
             }
@@ -239,7 +318,11 @@ public class ChessGameState {
         this.activeAnimation = null;
         this.localTimedOut = true;
         this.localTimedOutSide = flaggedSide;
-        ChessSounds.playGameOver();
+        if (mode == GameMode.VS_BOT && flaggedSide == humanSide) {
+            ChessSounds.playDefeat();
+        } else {
+            ChessSounds.playVictory();
+        }
         this.stateVersion++;
     }
 
@@ -370,10 +453,15 @@ public class ChessGameState {
             }
         }
 
+        String timeControlTag = (mode == GameMode.ONLINE)
+                ? onlinePgnTimeControl
+                : (localTimed ? localGameTimeControl.toPgnTagValue() : "-");
+
         StringBuilder sb = new StringBuilder();
         sb.append("[Event \"2D Chess Mod\"]\n");
         sb.append("[White \"").append(whiteName.replace("\"", "'")).append("\"]\n");
         sb.append("[Black \"").append(blackName.replace("\"", "'")).append("\"]\n");
+        sb.append("[TimeControl \"").append(timeControlTag).append("\"]\n");
         sb.append("[Result \"").append(result).append("\"]\n\n");
 
         List<String> sans = (mode == GameMode.ONLINE) ? onlineSanHistory : localSanHistory;
@@ -399,6 +487,59 @@ public class ChessGameState {
         return ClientPlayNetworking.canSend(ChessInviteC2SPayload.TYPE);
     }
 
+    public void addIncomingInvite(UUID inviterUuid, String inviterName, long ttlMs) {
+        if (inviterUuid == null || inviterName == null || inviterName.isBlank()) {
+            return;
+        }
+        long expiresAt = System.currentTimeMillis() + Math.max(1_000L, ttlMs);
+        this.incomingInvites.put(inviterUuid, new IncomingInvite(inviterUuid, inviterName, expiresAt));
+        this.stateVersion++;
+    }
+
+    public void removeIncomingInvite(UUID inviterUuid) {
+        if (inviterUuid != null && this.incomingInvites.remove(inviterUuid) != null) {
+            this.stateVersion++;
+        }
+    }
+
+    public void clearIncomingInvites() {
+        if (!this.incomingInvites.isEmpty()) {
+            this.incomingInvites.clear();
+            this.stateVersion++;
+        }
+    }
+
+    public boolean hasIncomingInviteFrom(UUID uuid, String name) {
+        if (this.incomingInvites.isEmpty()) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        this.incomingInvites.entrySet().removeIf(e -> e.getValue().expiresAtClientMs() <= now);
+        if (uuid != null && this.incomingInvites.containsKey(uuid)) {
+            return true;
+        }
+        if (name != null && !name.isBlank()) {
+            for (IncomingInvite inv : this.incomingInvites.values()) {
+                if (inv.inviterName().equalsIgnoreCase(name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public void acceptInvite(String inviterName) {
+        if (!isOnlineSupportedOnServer() || inviterName == null || inviterName.isBlank()) {
+            return;
+        }
+        String trimmed = inviterName.trim();
+        this.incomingInvites.values().removeIf(inv -> inv.inviterName().equalsIgnoreCase(trimmed));
+        this.stateVersion++;
+        if (ClientPlayNetworking.canSend(ChessInviteResponseC2SPayload.TYPE)) {
+            ClientPlayNetworking.send(new ChessInviteResponseC2SPayload(trimmed, true));
+        }
+    }
+
     public void sendInvite(String targetName) {
         if (!isOnlineSupportedOnServer()) {
             this.onlineNotice = Component.translatable("gui.twodchessmod.online_not_supported");
@@ -411,9 +552,47 @@ public class ChessGameState {
             this.stateVersion++;
             return;
         }
+        if (getInviteCooldownSeconds(trimmed) > 0) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        this.lastOptimisticInviteTarget = lower;
+        this.inviteGlobalUntilMs = now + 5_000L;
+        this.inviteTargetUntilMs.put(lower, now + 25_000L);
+
         this.onlineNotice = null;
         this.stateVersion++;
         ClientPlayNetworking.send(new ChessInviteC2SPayload(trimmed, this.selectedTimeControl.getId()));
+    }
+
+    public boolean isTargetOnInviteCooldown(String targetName) {
+        if (targetName == null || targetName.isBlank()) {
+            return false;
+        }
+        Long until = this.inviteTargetUntilMs.get(targetName.trim().toLowerCase(Locale.ROOT));
+        return until != null && until > System.currentTimeMillis();
+    }
+
+    public int getInviteCooldownSeconds(String targetName) {
+        long now = System.currentTimeMillis();
+        long remainMs = Math.max(0L, this.inviteGlobalUntilMs - now);
+        if (targetName != null && !targetName.isBlank()) {
+            Long until = this.inviteTargetUntilMs.get(targetName.trim().toLowerCase(Locale.ROOT));
+            if (until != null) {
+                remainMs = Math.max(remainMs, until - now);
+            }
+        }
+        return remainMs > 0L ? (int) ((remainMs + 999L) / 1000L) : 0;
+    }
+
+    public void handleServerError(String translationKey) {
+        if (!"message.twodchessmod.invite_cooldown".equals(translationKey) && !this.lastOptimisticInviteTarget.isEmpty()) {
+            this.inviteGlobalUntilMs = 0L;
+            this.inviteTargetUntilMs.remove(this.lastOptimisticInviteTarget);
+            this.lastOptimisticInviteTarget = "";
+            this.stateVersion++;
+        }
     }
 
     public void sendResign() {
@@ -427,7 +606,7 @@ public class ChessGameState {
         this.onlineFinished = true;
         this.onlineEndStatus = "RESIGN";
         this.onlineWinnerSide = (this.onlineMySide == Side.WHITE) ? "BLACK" : "WHITE";
-        ChessSounds.playGameOver();
+        ChessSounds.playDefeat();
         this.stateVersion++;
         ClientPlayNetworking.send(new ChessResignC2SPayload());
     }
@@ -519,6 +698,7 @@ public class ChessGameState {
     }
 
     public void startSpectateMatch(ChessSpectateStartS2CPayload payload) {
+        this.onlineLowTimePlayed = false;
         this.mode = GameMode.ONLINE;
         this.manualFlipped = false;
         this.onlineActive = true;
@@ -558,6 +738,9 @@ public class ChessGameState {
         this.incomingDrawOfferFrom = "";
         this.drawOfferSent = false;
         updateOnlineClocks(payload.whiteTimeMs(), payload.blackTimeMs(), payload.incrementMs(), payload.lastMoveServerTimestamp());
+        this.onlinePgnTimeControl = resolveSpectateTimeControlTag(
+                payload.whiteTimeMs(), payload.blackTimeMs(), payload.incrementMs()
+        );
         this.activeAnimation = null;
         this.premoveQueue.clear();
         this.stateVersion++;
@@ -592,6 +775,7 @@ public class ChessGameState {
             long incrementMs,
             long lastMoveServerTimestamp
     ) {
+        this.onlineLowTimePlayed = false;
         this.mode = GameMode.ONLINE;
         this.manualFlipped = false;
         this.onlineActive = true;
@@ -618,6 +802,9 @@ public class ChessGameState {
         this.incomingDrawOfferFrom = "";
         this.drawOfferSent = false;
         updateOnlineClocks(whiteTimeMs, blackTimeMs, incrementMs, lastMoveServerTimestamp);
+        this.onlinePgnTimeControl = whiteTimeMs > 0L
+                ? ((whiteTimeMs / 1000L) + "+" + (incrementMs / 1000L))
+                : "-";
         this.activeAnimation = null;
         this.premoveQueue.clear();
         this.stateVersion++;
@@ -640,6 +827,7 @@ public class ChessGameState {
 
         boolean hasMove = lastFrom != null && !lastFrom.isEmpty() && lastTo != null && !lastTo.isEmpty();
         boolean isCapture = false;
+        boolean isCastle = false;
         Piece movingPieceBefore = Piece.NONE;
         Square fromSq = Square.NONE;
         Square toSq = Square.NONE;
@@ -650,6 +838,8 @@ public class ChessGameState {
                 toSq = Square.valueOf(lastTo.toUpperCase(Locale.ROOT));
                 movingPieceBefore = this.onlineBoard.getPiece(fromSq);
                 isCapture = isCaptureMove(this.onlineBoard, fromSq, toSq);
+                isCastle = movingPieceBefore.getPieceType() == PieceType.KING
+                        && Math.abs(fromSq.getFile().ordinal() - toSq.getFile().ordinal()) == 2;
                 this.onlineLastMove = new Move(fromSq, toSq);
             } catch (IllegalArgumentException ignored) {
                 this.onlineLastMove = null;
@@ -716,11 +906,19 @@ public class ChessGameState {
             this.onlineWinnerSide = winnerSide == null ? "" : winnerSide;
             this.premoveQueue.clear();
             if (!wasFinished) {
-                ChessSounds.playGameOver();
+                if ("STALEMATE".equals(statusCode) || "DRAW".equals(statusCode) || "DRAW_AGREED".equals(statusCode)) {
+                    ChessSounds.playDraw();
+                } else if (onlineSpectating
+                        || (onlineMySide == Side.WHITE && "WHITE".equals(winnerSide))
+                        || (onlineMySide == Side.BLACK && "BLACK".equals(winnerSide))) {
+                    ChessSounds.playVictory();
+                } else {
+                    ChessSounds.playDefeat();
+                }
             }
         } else {
             if (hasMove) {
-                playMoveSound(this.onlineBoard, isCapture);
+                playOngoingMoveSound(this.onlineBoard, isCapture, isCastle);
             }
             if (this.onlineBoard.getSideToMove() == this.onlineMySide) {
                 tryExecuteNextPremove();
@@ -740,6 +938,19 @@ public class ChessGameState {
         this.onlineWhiteTimeMs = Math.max(0L, whiteTimeMs);
         this.onlineBlackTimeMs = Math.max(0L, blackTimeMs);
         this.onlineClockSyncNanos = System.nanoTime();
+    }
+
+    private static String resolveSpectateTimeControlTag(long whiteTimeMs, long blackTimeMs, long incrementMs) {
+        long maxMs = Math.max(whiteTimeMs, blackTimeMs);
+        if (maxMs <= 0L) {
+            return "-";
+        }
+        for (TimeControl tc : TimeControl.values()) {
+            if (tc.isTimed() && tc.getIncrementMs() == incrementMs && tc.getInitialTimeMs() >= maxMs) {
+                return tc.toPgnTagValue();
+            }
+        }
+        return (maxMs / 1000L) + "+" + (incrementMs / 1000L);
     }
 
     public boolean isOnlineTimed() {
@@ -785,6 +996,7 @@ public class ChessGameState {
     }
 
     public void clearOnlineMatch() {
+        this.onlineLowTimePlayed = false;
         this.onlineActive = false;
         this.onlineFinished = false;
         this.onlineBoard = new Board();
@@ -805,6 +1017,7 @@ public class ChessGameState {
         this.suppressNextOnlineAnimation = false;
         this.onlineNotice = null;
         this.onlineTimed = false;
+        this.onlinePgnTimeControl = "-";
         this.onlineWhiteTimeMs = 0L;
         this.onlineBlackTimeMs = 0L;
         this.onlineClockSyncNanos = 0L;
@@ -862,6 +1075,7 @@ public class ChessGameState {
                 boolean isCapture = isCaptureMove(localBoard, legal.getFrom(), legal.getTo());
                 Side movedSide = localBoard.getSideToMove();
                 String sanBase = formatSanBase(localBoard, legal, isCapture);
+                boolean isCastle = isCastlingMove(localBoard, legal.getFrom(), legal.getTo());
 
                 if (localBoard.doMove(legal)) {
                     this.localLastMove = legal;
@@ -896,7 +1110,7 @@ public class ChessGameState {
                         this.activeAnimation = null;
                     }
 
-                    playMoveSound(this.localBoard, isCapture);
+                    playLocalEndOrMoveSound(this.localBoard, isCapture, isCastle);
                     if (isLocalGameOver()) {
                         this.premoveQueue.clear();
                     }
@@ -1138,13 +1352,34 @@ public class ChessGameState {
         return moving.getPieceType() == PieceType.PAWN && from.getFile() != to.getFile();
     }
 
-    private static void playMoveSound(Board boardAfterMove, boolean isCapture) {
-        if (boardAfterMove.isMated() || boardAfterMove.isStaleMate() || boardAfterMove.isDraw()) {
-            ChessSounds.playGameOver();
-        } else if (boardAfterMove.isKingAttacked()) {
+    private static boolean isCastlingMove(Board boardBefore, Square from, Square to) {
+        Piece moving = boardBefore.getPiece(from);
+        return moving.getPieceType() == PieceType.KING
+                && Math.abs(from.getFile().ordinal() - to.getFile().ordinal()) == 2;
+    }
+
+    private void playLocalEndOrMoveSound(Board boardAfterMove, boolean isCapture, boolean isCastle) {
+        if (boardAfterMove.isMated()) {
+            Side winner = boardAfterMove.getSideToMove().flip();
+            if (mode == GameMode.VS_BOT && winner != humanSide) {
+                ChessSounds.playDefeat();
+            } else {
+                ChessSounds.playVictory();
+            }
+        } else if (boardAfterMove.isStaleMate() || boardAfterMove.isDraw()) {
+            ChessSounds.playDraw();
+        } else {
+            playOngoingMoveSound(boardAfterMove, isCapture, isCastle);
+        }
+    }
+
+    private static void playOngoingMoveSound(Board boardAfterMove, boolean isCapture, boolean isCastle) {
+        if (boardAfterMove.isKingAttacked()) {
             ChessSounds.playCheck();
         } else if (isCapture) {
             ChessSounds.playCapture();
+        } else if (isCastle) {
+            ChessSounds.playCastle();
         } else {
             ChessSounds.playMove();
         }
@@ -1397,7 +1632,11 @@ public class ChessGameState {
         this.localTimedOut = false;
         initLocalClocks();
         this.localResignedSide = (mode == GameMode.VS_BOT) ? humanSide : localBoard.getSideToMove();
-        ChessSounds.playGameOver();
+        if (mode == GameMode.VS_BOT) {
+            ChessSounds.playDefeat();
+        } else {
+            ChessSounds.playVictory();
+        }
         this.stateVersion++;
     }
 

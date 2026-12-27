@@ -2,16 +2,7 @@ package io.github.hex00.twodchessmod;
 
 import com.github.bhlangonijr.chesslib.Board;
 import io.github.hex00.twodchessmod.command.ChessCommands;
-import io.github.hex00.twodchessmod.network.ChessDrawOfferC2SPayload;
-import io.github.hex00.twodchessmod.network.ChessDrawOfferS2CPayload;
-import io.github.hex00.twodchessmod.network.ChessDrawResponseC2SPayload;
-import io.github.hex00.twodchessmod.network.ChessErrorS2CPayload;
-import io.github.hex00.twodchessmod.network.ChessInviteC2SPayload;
-import io.github.hex00.twodchessmod.network.ChessInviteResponseC2SPayload;
-import io.github.hex00.twodchessmod.network.ChessMatchStartS2CPayload;
-import io.github.hex00.twodchessmod.network.ChessMatchUpdateS2CPayload;
-import io.github.hex00.twodchessmod.network.ChessMoveC2SPayload;
-import io.github.hex00.twodchessmod.network.ChessResignC2SPayload;
+import io.github.hex00.twodchessmod.network.*;
 import io.github.hex00.twodchessmod.server.ChessServerManager;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -23,14 +14,10 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.resources.ResourceLocation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import io.github.hex00.twodchessmod.network.ChessSpectateStartS2CPayload;
-import io.github.hex00.twodchessmod.network.LeaveSpectateC2SPayload;
-import io.github.hex00.twodchessmod.network.PlayerListSyncS2CPayload;
-import io.github.hex00.twodchessmod.network.RequestPlayerListC2SPayload;
-import io.github.hex00.twodchessmod.network.SpectateRequestC2SPayload;
 import net.fabricmc.fabric.api.networking.v1.S2CPlayChannelEvents;
-import io.github.hex00.twodchessmod.network.ChessIgnoreSyncS2CPayload;
-import io.github.hex00.twodchessmod.network.SyncPrivacyC2SPayload;
+import io.github.hex00.twodchessmod.network.ChessInviteReceivedS2CPayload;
+import io.github.hex00.twodchessmod.network.ChessInviteRemovedS2CPayload;
+
 
 public class TwoDChessMod implements ModInitializer {
 	public static final String MOD_ID = "twodchessmod";
@@ -68,6 +55,13 @@ public class TwoDChessMod implements ModInitializer {
 	}
 
 	private void registerPayloads() {
+		PayloadTypeRegistry.playS2C().register(ChessInviteReceivedS2CPayload.TYPE, ChessInviteReceivedS2CPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(ChessInviteRemovedS2CPayload.TYPE, ChessInviteRemovedS2CPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(VoteStateS2CPayload.TYPE, VoteStateS2CPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(VoteCloseS2CPayload.TYPE, VoteCloseS2CPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(VoteSelectC2SPayload.TYPE, VoteSelectC2SPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(VoteReadyC2SPayload.TYPE, VoteReadyC2SPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(VoteCancelC2SPayload.TYPE, VoteCancelC2SPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(SyncPrivacyC2SPayload.TYPE, SyncPrivacyC2SPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(ChessIgnoreSyncS2CPayload.TYPE, ChessIgnoreSyncS2CPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(ChessInviteC2SPayload.TYPE, ChessInviteC2SPayload.CODEC);
@@ -90,6 +84,15 @@ public class TwoDChessMod implements ModInitializer {
 	}
 
 	private void registerServerReceivers() {
+		ServerPlayNetworking.registerGlobalReceiver(VoteSelectC2SPayload.TYPE, (payload, context) ->
+				ChessServerManager.handleVoteSelect(context.server(), context.player(), payload.timeControl(), payload.side())
+		);
+		ServerPlayNetworking.registerGlobalReceiver(VoteReadyC2SPayload.TYPE, (payload, context) ->
+				ChessServerManager.handleVoteReady(context.server(), context.player())
+		);
+		ServerPlayNetworking.registerGlobalReceiver(VoteCancelC2SPayload.TYPE, (payload, context) ->
+				ChessServerManager.handleVoteCancel(context.server(), context.player())
+		);
 		ServerPlayNetworking.registerGlobalReceiver(SyncPrivacyC2SPayload.TYPE, (payload, context) ->
 				ChessServerManager.updatePrivacySettings(
 						context.player(),

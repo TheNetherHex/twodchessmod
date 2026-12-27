@@ -3,6 +3,7 @@ package io.github.hex00.twodchessmod.client.mixin;
 import com.github.bhlangonijr.chesslib.Piece;
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.hex00.twodchessmod.client.PieceTextures;
+import io.github.hex00.twodchessmod.client.PieceThemeManager;
 import io.github.hex00.twodchessmod.client.TwoDChessModClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -44,7 +45,7 @@ public class PlayerTabOverlayMixin {
 		if (!TwoDChessModClient.GAME_STATE.hasServerModPlayer(playerInfo.getProfile().getId())) {
 			return;
 		}
-		PieceTextures.SpriteInfo sprite = PieceTextures.get(Piece.WHITE_PAWN);
+		PieceTextures.SpriteInfo sprite = PieceThemeManager.getStaticWhitePawn();
 		if (sprite == null || sprite.width() <= 0 || sprite.height() <= 0) {
 			return;
 		}

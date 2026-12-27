@@ -3,6 +3,8 @@ package io.github.hex00.twodchessmod.client.mixin;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import io.github.hex00.twodchessmod.TwoDChessMod;
+import io.github.hex00.twodchessmod.client.PieceTextures;
+import io.github.hex00.twodchessmod.client.PieceThemeManager;
 import io.github.hex00.twodchessmod.client.TwoDChessModClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -54,7 +56,9 @@ public class EntityNameTagMixin {
         int alpha = entity.isDiscrete() ? 100 : 255;
 
         Matrix4f matrix = poseStack.last().pose();
-        VertexConsumer consumer = bufferSource.getBuffer(RenderType.text(W_PAWN_TEX));
+        PieceTextures.SpriteInfo pawn = PieceThemeManager.getStaticWhitePawn();
+        ResourceLocation pawnTex = pawn != null ? pawn.location() : W_PAWN_TEX;
+        VertexConsumer consumer = bufferSource.getBuffer(RenderType.text(pawnTex));
 
         consumer.addVertex(matrix, x0, y0, 0.0f).setColor(255, 255, 255, alpha).setUv(0.0f, 0.0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight);
         consumer.addVertex(matrix, x0, y1, 0.0f).setColor(255, 255, 255, alpha).setUv(0.0f, 1.0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight);

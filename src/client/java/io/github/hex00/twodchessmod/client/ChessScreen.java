@@ -50,6 +50,7 @@ public class ChessScreen extends Screen {
     private static final int STATUS_BAR_HEIGHT = 20;
     private static final double DRAG_THRESHOLD_PX = 4.0;
 
+
     private static final PieceType[] PROMOTION_ORDER = {
             PieceType.QUEEN,
             PieceType.ROOK,
@@ -96,6 +97,7 @@ public class ChessScreen extends Screen {
     private int playersBoxH = 60;
     private long copyFeedbackUntilNanos = 0L;
     private long copyBlockedUntilNanos = 0L;
+
     private enum PlayerFilter {
         ALL,
         MODDED,
@@ -104,6 +106,7 @@ public class ChessScreen extends Screen {
 
     private enum PlayerActionType {
         INVITE,
+        ACCEPT_INVITE,
         SPECTATE,
         TOGGLE_IGNORE
     }
@@ -174,7 +177,9 @@ public class ChessScreen extends Screen {
         SELECT_MODE,
         SELECT_DIFFICULTY,
         SELECT_COLOR,
-        SELECT_TIME_CONTROL
+        SELECT_TIME_CONTROL,
+        RESIGN,
+        OFFER_DRAW
     }
 
     private PendingSurrenderAction pendingSurrenderAction;
@@ -365,8 +370,9 @@ public class ChessScreen extends Screen {
 
         this.offerDrawButton = this.addRenderableWidget(
                 Button.builder(Component.empty(), button -> {
-                            gameState.sendDrawOffer();
-                            refreshWidgets();
+                            this.pendingSurrenderAction = PendingSurrenderAction.OFFER_DRAW;
+                            this.openDropdown = DropdownKind.NONE;
+                            cancelDrag();
                         })
                         .bounds(menuX, menuY + rowStep * 2, menuWidth, buttonHeight)
                         .build()
@@ -374,15 +380,9 @@ public class ChessScreen extends Screen {
 
         this.resignButton = this.addRenderableWidget(
                 Button.builder(Component.translatable("gui.twodchessmod.resign"), button -> {
-                            if (gameState.getMode() == ChessGameState.GameMode.ONLINE) {
-                                gameState.sendResign();
-                            } else {
-                                gameState.surrenderCurrentGame();
-                            }
-                            clearSelection();
-                            cancelPromotion();
+                            this.pendingSurrenderAction = PendingSurrenderAction.RESIGN;
+                            this.openDropdown = DropdownKind.NONE;
                             cancelDrag();
-                            refreshWidgets();
                         })
                         .bounds(menuX, menuY + rowStep * 6, menuWidth, buttonHeight)
                         .build()
@@ -794,6 +794,18 @@ public class ChessScreen extends Screen {
 
         super.render(guiGraphics, blockHoverUnderDropdown ? -1 : mouseX, blockHoverUnderDropdown ? -1 : mouseY, partialTick);
 
+        if (inviteButton.visible) {
+            int cd = gameState.getInviteCooldownSeconds(inviteNameBox.getValue());
+            inviteButton.active = cd <= 0;
+            if (cd > 0 && mouseX >= inviteButton.getX() && mouseX < inviteButton.getX() + inviteButton.getWidth()
+                    && mouseY >= inviteButton.getY() && mouseY < inviteButton.getY() + inviteButton.getHeight()) {
+                Component tip = gameState.isTargetOnInviteCooldown(inviteNameBox.getValue())
+                        ? Component.translatable("gui.twodchessmod.already_invited_tooltip", cd)
+                        : Component.translatable("gui.twodchessmod.invite_cooldown_tooltip", cd);
+                guiGraphics.renderTooltip(this.font, tip, mouseX, mouseY);
+            }
+        }
+
         renderTopBarExtras(guiGraphics);
 
         if (drawAcceptButton.visible) {
@@ -812,7 +824,6 @@ public class ChessScreen extends Screen {
         } else if (leftTab == LeftTab.PLAYERS) {
             renderPlayersPanel(guiGraphics, mouseX, mouseY);
         }
-
 
 
         CaptureSummary captureSummary = computeCaptureSummary(gameState.getBoard());
@@ -1052,24 +1063,24 @@ public class ChessScreen extends Screen {
             );
         }
 
- if (settingsButton.visible) {
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        if (settingsButton.isHoveredOrFocused()) {
-            RenderSystem.setShaderColor(1.0f, 1.0f, 0.85f, 1.0f);
-        } else {
-            RenderSystem.setShaderColor(0.82f, 0.82f, 0.82f, 1.0f);
+        if (settingsButton.visible) {
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            if (settingsButton.isHoveredOrFocused()) {
+                RenderSystem.setShaderColor(1.0f, 1.0f, 0.85f, 1.0f);
+            } else {
+                RenderSystem.setShaderColor(0.82f, 0.82f, 0.82f, 1.0f);
+            }
+            guiGraphics.blit(
+                    ChessHighlightTextures.getSettingsGear(),
+                    settingsButton.getX() + 2,
+                    settingsButton.getY() + 2,
+                    0, 0, 16, 16, 16, 16
+            );
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+            RenderSystem.disableBlend();
         }
-        guiGraphics.blit(
-                ChessHighlightTextures.getSettingsGear(),
-                settingsButton.getX() + 2,
-                settingsButton.getY() + 2,
-                0, 0, 16, 16, 16, 16
-        );
-        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        RenderSystem.disableBlend();
     }
-}
 
     private void renderTopBarExtras(GuiGraphics guiGraphics) {
         if (leftTab == LeftTab.MENU) {
@@ -1169,7 +1180,8 @@ public class ChessScreen extends Screen {
 
         Minecraft mc = Minecraft.getInstance();
         UUID selfUuid = mc.player != null ? mc.player.getUUID() : null;
-        PieceTextures.SpriteInfo pawnSprite = PieceTextures.get(Piece.WHITE_PAWN);
+        PieceTextures.SpriteInfo pawnSprite = PieceThemeManager.getStaticWhitePawn();
+        Component pendingPlayersTooltip = null;
 
         for (int i = 0; i < maxRows && (playersScrollOffset + i) < filtered.size(); i++) {
             PlayerListSyncS2CPayload.PlayerEntry entry = filtered.get(playersScrollOffset + i);
@@ -1229,27 +1241,57 @@ public class ChessScreen extends Screen {
                 // Кнопка Вызвать / Смотреть слева на 2-й строке
                 if (entry.hasMod() && !ignored) {
                     boolean showWatch = inGame && !isSameActiveMatch(entry);
-                    boolean showInvite = !inGame && !gameState.isOnlineMatchActive();
+                    boolean showInvite = !inGame && (!gameState.isOnlineMatchActive() || gameState.isOnlineMatchFinished());
+                    boolean hasIncomingInvite = showInvite && gameState.hasIncomingInviteFrom(entry.uuid(), entry.name());
                     if (showWatch || showInvite) {
+                        int cd = (showInvite && !hasIncomingInvite) ? gameState.getInviteCooldownSeconds(entry.name()) : 0;
+                        boolean onCooldown = showInvite && !hasIncomingInvite && cd > 0;
                         Component actText = Component.translatable(showWatch
                                 ? "gui.twodchessmod.action_watch"
-                                : "gui.twodchessmod.action_invite");
+                                : (hasIncomingInvite ? "gui.twodchessmod.action_accept" : "gui.twodchessmod.action_invite"));
                         int maxActW = Math.max(24, igX - (menuX + 4));
                         int actW = Math.min(maxActW, this.font.width(actText) + 8);
                         int actX = menuX + 2;
                         boolean actHov = mouseX >= actX && mouseX < actX + actW && mouseY >= btnY && mouseY < btnY + btnH;
-                        int actBg = showWatch ? (actHov ? 0xFF284766 : 0xFF1D3248) : (actHov ? 0xFF33472B : 0xFF283822);
-                        int actBorder = showWatch ? 0xFF4D94DB : COLOR_ACTIVE_BORDER;
+
+                        int actBg;
+                        int actBorder;
+                        int actTextCol = 0xFFFFFFFF;
+                        if (onCooldown) {
+                            actBg = 0xFF232220;
+                            actBorder = 0xFF45433E;
+                            actTextCol = 0xFF7D7A75;
+                            if (actHov) {
+                                pendingPlayersTooltip = gameState.isTargetOnInviteCooldown(entry.name())
+                                        ? Component.translatable("gui.twodchessmod.already_invited_tooltip", cd)
+                                        : Component.translatable("gui.twodchessmod.invite_cooldown_tooltip", cd);
+                            }
+                        } else if (hasIncomingInvite) {
+                            actBg = actHov ? 0xFF3E7A38 : 0xFF2E5E2A;
+                            actBorder = 0xFF7BE063;
+                        } else {
+                            actBg = showWatch ? (actHov ? 0xFF284766 : 0xFF1D3248) : (actHov ? 0xFF33472B : 0xFF283822);
+                            actBorder = showWatch ? 0xFF4D94DB : COLOR_ACTIVE_BORDER;
+                        }
+
                         guiGraphics.fill(actX, btnY, actX + actW, btnY + btnH, actBorder);
                         guiGraphics.fill(actX + 1, btnY + 1, actX + actW - 1, btnY + btnH - 1, actBg);
-                        guiGraphics.drawCenteredString(this.font, actText, actX + actW / 2, btnY + 1, 0xFFFFFFFF);
-                        this.playerActionHitboxes.add(new PlayerActionHitbox(
-                                actX, btnY, actW, btnH, entry.name(),
-                                showWatch ? PlayerActionType.SPECTATE : PlayerActionType.INVITE
-                        ));
+                        guiGraphics.drawCenteredString(this.font, actText, actX + actW / 2, btnY + 1, actTextCol);
+
+                        if (!onCooldown) {
+                            PlayerActionType actionType = showWatch
+                                    ? PlayerActionType.SPECTATE
+                                    : (hasIncomingInvite ? PlayerActionType.ACCEPT_INVITE : PlayerActionType.INVITE);
+                            this.playerActionHitboxes.add(new PlayerActionHitbox(
+                                    actX, btnY, actW, btnH, entry.name(), actionType
+                            ));
+                        }
                     }
                 }
             }
+        }
+        if (pendingPlayersTooltip != null) {
+            guiGraphics.renderTooltip(this.font, pendingPlayersTooltip, mouseX, mouseY);
         }
     }
 
@@ -1280,87 +1322,93 @@ public class ChessScreen extends Screen {
         return entry.name().equalsIgnoreCase(gameState.getOnlineOpponentName());
     }
 
-private void toggleDropdownFromButton(DropdownKind kind) {
-    if (this.openDropdown == kind) {
-        this.openDropdown = DropdownKind.NONE;
-        this.suppressedDropdown = kind;
-    } else {
-        this.openDropdown = kind;
-        this.suppressedDropdown = DropdownKind.NONE;
+    private void toggleDropdownFromButton(DropdownKind kind) {
+        if (this.openDropdown == kind) {
+            this.openDropdown = DropdownKind.NONE;
+            this.suppressedDropdown = kind;
+        } else {
+            this.openDropdown = kind;
+            this.suppressedDropdown = DropdownKind.NONE;
+        }
     }
-}
 
-private Button getDropdownAnchorButton(DropdownKind kind) {
-    return switch (kind) {
-        case MODE -> modeButton;
-        case DIFFICULTY -> difficultyButton;
-        case COLOR -> colorButton;
-        case TIME_CONTROL -> timeControlButton;
-        case NONE -> null;
-    };
-}
-
-private int getDropdownItemCount(DropdownKind kind) {
-    return switch (kind) {
-        case MODE -> ChessGameState.GameMode.values().length;
-        case DIFFICULTY -> BotDifficulty.values().length;
-        case COLOR -> 2;
-        case TIME_CONTROL -> TimeControl.values().length;
-        case NONE -> 0;
-    };
-}
-
-private int[] getDropdownBounds(DropdownKind kind) {
-    Button anchor = getDropdownAnchorButton(kind);
-    if (anchor == null) {
-        return new int[]{0, 0, 0, 0, 14, 2};
+    private Button getDropdownAnchorButton(DropdownKind kind) {
+        return switch (kind) {
+            case MODE -> modeButton;
+            case DIFFICULTY -> difficultyButton;
+            case COLOR -> colorButton;
+            case TIME_CONTROL -> timeControlButton;
+            case NONE -> null;
+        };
     }
-    int itemH = 14;
-    int pad = 2;
-    int count = getDropdownItemCount(kind);
-    int maxW = anchor.getWidth();
 
-    switch (kind) {
-        case MODE -> {
-            for (ChessGameState.GameMode m : ChessGameState.GameMode.values()) {
-                maxW = Math.max(maxW, this.font.width(getModeOptionLabel(m)) + 16);
+    private int getDropdownItemCount(DropdownKind kind) {
+        return switch (kind) {
+            case MODE -> ChessGameState.GameMode.values().length;
+            case DIFFICULTY -> BotDifficulty.values().length;
+            case COLOR -> 2;
+            case TIME_CONTROL -> TimeControl.values().length;
+            case NONE -> 0;
+        };
+    }
+
+    private int[] getDropdownBounds(DropdownKind kind) {
+        Button anchor = getDropdownAnchorButton(kind);
+        if (anchor == null) {
+            return new int[]{0, 0, 0, 0, 14, 2};
+        }
+        if (kind == DropdownKind.TIME_CONTROL) {
+            int[] dims = getTimeControlGridDimensions();
+            int dw = Math.min(this.width - 8, dims[0]);
+            int dh = dims[1];
+            int rightX = anchor.getX() + anchor.getWidth();
+            int dropX = (rightX + dw <= this.width - 4) ? rightX : Math.max(4, this.width - dw - 4);
+            int dropY = Math.max(4, Math.min(anchor.getY(), this.height - dh - 4));
+            return new int[]{dropX, dropY, dw, dh, 0, 0};
+        }
+
+        int itemH = 14;
+        int pad = 2;
+        int count = getDropdownItemCount(kind);
+        int maxW = anchor.getWidth();
+
+        switch (kind) {
+            case MODE -> {
+                for (ChessGameState.GameMode m : ChessGameState.GameMode.values()) {
+                    maxW = Math.max(maxW, this.font.width(getModeOptionLabel(m)) + 16);
+                }
+            }
+            case DIFFICULTY -> {
+                for (BotDifficulty d : BotDifficulty.values()) {
+                    int w = this.font.width(Component.translatable(d.getTranslationKey()))
+                            + this.font.width(d.getEloLabel()) + 22;
+                    maxW = Math.max(maxW, w);
+                }
+            }
+            case COLOR -> {
+                maxW = Math.max(maxW, this.font.width(Component.translatable("gui.twodchessmod.option_white")) + 16);
+                maxW = Math.max(maxW, this.font.width(Component.translatable("gui.twodchessmod.option_black")) + 16);
+            }
+            default -> {
             }
         }
-        case DIFFICULTY -> {
-            for (BotDifficulty d : BotDifficulty.values()) {
-                int w = this.font.width(Component.translatable(d.getTranslationKey()))
-                        + this.font.width(d.getEloLabel()) + 22;
-                maxW = Math.max(maxW, w);
-            }
-        }
-        case COLOR -> {
-            maxW = Math.max(maxW, this.font.width(Component.translatable("gui.twodchessmod.option_white")) + 16);
-            maxW = Math.max(maxW, this.font.width(Component.translatable("gui.twodchessmod.option_black")) + 16);
-        }
-        case TIME_CONTROL -> {
-            for (TimeControl tc : TimeControl.values()) {
-                maxW = Math.max(maxW, this.font.width(Component.translatable(tc.getTranslationKey())) + 16);
-            }
-        }
-        default -> {
-        }
+
+        int dropW = Math.min(this.width - 8, maxW);
+        int rightX = anchor.getX() + anchor.getWidth();
+        int dropX = (rightX + dropW <= this.width - 4) ? rightX : Math.max(4, this.width - dropW - 4);
+        int dropH = count * itemH + pad * 2;
+        int dropY = Math.max(4, Math.min(anchor.getY(), this.height - dropH - 4));
+        return new int[]{dropX, dropY, dropW, dropH, itemH, pad};
     }
 
-    int dropW = Math.min(this.width - 8, maxW);
-    int dropX = Math.max(4, Math.min(anchor.getX(), this.width - dropW - 4));
-    int dropY = anchor.getY() + anchor.getHeight();
-    int dropH = count * itemH + pad * 2;
-    return new int[]{dropX, dropY, dropW, dropH, itemH, pad};
-}
-
-private boolean isMouseOverOpenDropdown(double mouseX, double mouseY) {
-    if (this.openDropdown == DropdownKind.NONE) {
-        return false;
+    private boolean isMouseOverOpenDropdown(double mouseX, double mouseY) {
+        if (this.openDropdown == DropdownKind.NONE) {
+            return false;
+        }
+        int[] drop = getDropdownBounds(this.openDropdown);
+        return mouseX >= drop[0] && mouseX < drop[0] + drop[2]
+                && mouseY >= drop[1] && mouseY < drop[1] + drop[3];
     }
-    int[] drop = getDropdownBounds(this.openDropdown);
-    return mouseX >= drop[0] && mouseX < drop[0] + drop[2]
-            && mouseY >= drop[1] && mouseY < drop[1] + drop[3];
-}
 
     private void updateHoverDropdown(int mouseX, int mouseY) {
         if (leftTab != LeftTab.MENU || pendingSurrenderAction != null || isPromotionOpen()) {
@@ -1416,129 +1464,317 @@ private boolean isMouseOverOpenDropdown(double mouseX, double mouseY) {
         this.openDropdown = DropdownKind.NONE;
     }
 
-private void handleDropdownClick(double mouseX, double mouseY) {
-    DropdownKind kind = this.openDropdown;
-    int[] drop = getDropdownBounds(kind);
-    int idx = (int) ((mouseY - (drop[1] + drop[5])) / drop[4]);
-    int count = getDropdownItemCount(kind);
-    this.openDropdown = DropdownKind.NONE;
-    this.suppressHoverAfterSelect = true;
-    this.suppressHoverAtX = (int) mouseX;
-    this.suppressHoverAtY = (int) mouseY;
-    if (idx < 0 || idx >= count) {
-        return;
-    }
+    private void handleDropdownClick(double mouseX, double mouseY) {
+        DropdownKind kind = this.openDropdown;
+        if (kind == DropdownKind.TIME_CONTROL) {
+            handleTimeControlGridClick(mouseX, mouseY);
+            return;
+        }
+        int[] drop = getDropdownBounds(kind);
+        int idx = (int) ((mouseY - (drop[1] + drop[5])) / drop[4]);
+        int count = getDropdownItemCount(kind);
+        this.openDropdown = DropdownKind.NONE;
+        this.suppressHoverAfterSelect = true;
+        this.suppressHoverAtX = (int) mouseX;
+        this.suppressHoverAtY = (int) mouseY;
+        if (idx < 0 || idx >= count) {
+            return;
+        }
 
-    switch (kind) {
-        case MODE -> {
-            ChessGameState.GameMode chosen = ChessGameState.GameMode.values()[idx];
-            if (chosen != gameState.getMode()) {
-                if (gameState.isGameInProgress()) {
-                    this.pendingTargetMode = chosen;
-                    this.pendingSurrenderAction = PendingSurrenderAction.SELECT_MODE;
-                    cancelDrag();
-                } else {
-                    if (gameState.isSpectating()) {
-                        gameState.leaveSpectate();
+        switch (kind) {
+            case MODE -> {
+                ChessGameState.GameMode chosen = ChessGameState.GameMode.values()[idx];
+                if (chosen != gameState.getMode()) {
+                    if (gameState.isGameInProgress()) {
+                        this.pendingTargetMode = chosen;
+                        this.pendingSurrenderAction = PendingSurrenderAction.SELECT_MODE;
+                        cancelDrag();
+                    } else {
+                        if (gameState.isSpectating()) {
+                            gameState.leaveSpectate();
+                        }
+                        gameState.setMode(chosen);
+                        clearSelection();
+                        clearAnnotations();
+                        cancelPromotion();
+                        cancelDrag();
+                        refreshWidgets();
                     }
-                    gameState.setMode(chosen);
-                    clearSelection();
-                    clearAnnotations();
-                    cancelPromotion();
-                    cancelDrag();
-                    refreshWidgets();
                 }
             }
-        }
-        case DIFFICULTY -> {
-            BotDifficulty chosen = BotDifficulty.values()[idx];
-            if (chosen != gameState.getDifficulty()) {
-                if (gameState.isGameInProgress()) {
-                    this.pendingTargetDifficulty = chosen;
-                    this.pendingSurrenderAction = PendingSurrenderAction.SELECT_DIFFICULTY;
-                    cancelDrag();
-                } else {
-                    gameState.setDifficulty(chosen);
-                    refreshWidgets();
+            case DIFFICULTY -> {
+                BotDifficulty chosen = BotDifficulty.values()[idx];
+                if (chosen != gameState.getDifficulty()) {
+                    if (gameState.isGameInProgress()) {
+                        this.pendingTargetDifficulty = chosen;
+                        this.pendingSurrenderAction = PendingSurrenderAction.SELECT_DIFFICULTY;
+                        cancelDrag();
+                    } else {
+                        gameState.setDifficulty(chosen);
+                        refreshWidgets();
+                    }
                 }
             }
-        }
-        case COLOR -> {
-            Side chosen = (idx == 0) ? Side.WHITE : Side.BLACK;
-            if (chosen != gameState.getHumanSide()) {
-                if (gameState.isGameInProgress()) {
-                    this.pendingTargetSide = chosen;
-                    this.pendingSurrenderAction = PendingSurrenderAction.SELECT_COLOR;
-                    cancelDrag();
-                } else {
-                    gameState.setHumanSide(chosen);
-                    clearSelection();
-                    clearAnnotations();
-                    cancelPromotion();
-                    cancelDrag();
-                    refreshWidgets();
+            case COLOR -> {
+                Side chosen = (idx == 0) ? Side.WHITE : Side.BLACK;
+                if (chosen != gameState.getHumanSide()) {
+                    if (gameState.isGameInProgress()) {
+                        this.pendingTargetSide = chosen;
+                        this.pendingSurrenderAction = PendingSurrenderAction.SELECT_COLOR;
+                        cancelDrag();
+                    } else {
+                        gameState.setHumanSide(chosen);
+                        clearSelection();
+                        clearAnnotations();
+                        cancelPromotion();
+                        cancelDrag();
+                        refreshWidgets();
+                    }
                 }
             }
-        }
-        case TIME_CONTROL -> {
-            TimeControl chosen = TimeControl.values()[idx];
-            if (chosen != gameState.getSelectedTimeControl()) {
-                if (gameState.getMode() != ChessGameState.GameMode.ONLINE && gameState.isGameInProgress()) {
-                    this.pendingTargetTimeControl = chosen;
-                    this.pendingSurrenderAction = PendingSurrenderAction.SELECT_TIME_CONTROL;
-                    cancelDrag();
-                } else {
-                    gameState.setSelectedTimeControl(chosen);
-                    refreshWidgets();
+            case TIME_CONTROL -> {
+                TimeControl chosen = TimeControl.values()[idx];
+                if (chosen != gameState.getSelectedTimeControl()) {
+                    if (gameState.getMode() != ChessGameState.GameMode.ONLINE && gameState.isGameInProgress()) {
+                        this.pendingTargetTimeControl = chosen;
+                        this.pendingSurrenderAction = PendingSurrenderAction.SELECT_TIME_CONTROL;
+                        cancelDrag();
+                    } else {
+                        gameState.setSelectedTimeControl(chosen);
+                        refreshWidgets();
+                    }
                 }
             }
-        }
-        default -> {
+            default -> {
+            }
         }
     }
-}
 
-private void renderOpenDropdown(GuiGraphics guiGraphics, int mouseX, int mouseY) {
-    DropdownKind kind = this.openDropdown;
-    int[] drop = getDropdownBounds(kind);
-    int dx = drop[0], dy = drop[1], dw = drop[2], dh = drop[3], itemH = drop[4], pad = drop[5];
-    int count = getDropdownItemCount(kind);
+    private void renderOpenDropdown(GuiGraphics guiGraphics, int mouseX, int mouseY) {
+        DropdownKind kind = this.openDropdown;
+        if (kind == DropdownKind.TIME_CONTROL) {
+            renderTimeControlGrid(guiGraphics, mouseX, mouseY);
+            return;
+        }
+        int[] drop = getDropdownBounds(kind);
+        int dx = drop[0], dy = drop[1], dw = drop[2], dh = drop[3], itemH = drop[4], pad = drop[5];
+        int count = getDropdownItemCount(kind);
 
-    guiGraphics.pose().pushPose();
-    guiGraphics.pose().translate(0.0f, 0.0f, 300.0f);
+        guiGraphics.pose().pushPose();
+        guiGraphics.pose().translate(0.0f, 0.0f, 300.0f);
 
-    guiGraphics.fill(dx - 1, dy - 1, dx + dw + 1, dy + dh + 1, COLOR_ACTIVE_BORDER);
-    guiGraphics.fill(dx, dy, dx + dw, dy + dh, 0xFA1E1D1A);
+        guiGraphics.fill(dx - 1, dy - 1, dx + dw + 1, dy + dh + 1, COLOR_ACTIVE_BORDER);
+        guiGraphics.fill(dx, dy, dx + dw, dy + dh, 0xFA1E1D1A);
 
-    for (int i = 0; i < count; i++) {
-        int iy = dy + pad + i * itemH;
-        boolean hovered = mouseX >= dx && mouseX < dx + dw && mouseY >= iy && mouseY < iy + itemH;
-        boolean selected = isDropdownItemSelected(kind, i);
+        for (int i = 0; i < count; i++) {
+            int iy = dy + pad + i * itemH;
+            boolean hovered = mouseX >= dx && mouseX < dx + dw && mouseY >= iy && mouseY < iy + itemH;
+            boolean selected = isDropdownItemSelected(kind, i);
 
-        if (selected) {
-            guiGraphics.fill(dx + 1, iy, dx + dw - 1, iy + itemH, hovered ? 0xFF33472B : 0xFF283822);
-            guiGraphics.fill(dx + 1, iy, dx + 3, iy + itemH, COLOR_ACTIVE_BORDER);
-        } else if (hovered) {
-            guiGraphics.fill(dx + 1, iy, dx + dw - 1, iy + itemH, 0xFF383632);
+            if (selected) {
+                guiGraphics.fill(dx + 1, iy, dx + dw - 1, iy + itemH, hovered ? 0xFF33472B : 0xFF283822);
+                guiGraphics.fill(dx + 1, iy, dx + 3, iy + itemH, COLOR_ACTIVE_BORDER);
+            } else if (hovered) {
+                guiGraphics.fill(dx + 1, iy, dx + dw - 1, iy + itemH, 0xFF383632);
+            }
+
+            int textY = iy + (itemH - this.font.lineHeight) / 2 + 1;
+            if (kind == DropdownKind.DIFFICULTY) {
+                BotDifficulty diff = BotDifficulty.values()[i];
+                String elo = diff.getEloLabel();
+                int eloW = this.font.width(elo);
+                guiGraphics.drawString(this.font, Component.translatable(diff.getTranslationKey()), dx + 6, textY,
+                        selected ? 0xFFE6FFD2 : COLOR_INFO, false);
+                guiGraphics.drawString(this.font, elo, dx + dw - eloW - 5, textY,
+                        selected ? 0xFF9CE359 : COLOR_MUTED, false);
+            } else {
+                Component label = getDropdownItemLabel(kind, i);
+                guiGraphics.drawString(this.font, label, dx + 6, textY, selected ? 0xFFE6FFD2 : COLOR_INFO, false);
+            }
         }
 
-        int textY = iy + (itemH - this.font.lineHeight) / 2 + 1;
-        if (kind == DropdownKind.DIFFICULTY) {
-            BotDifficulty diff = BotDifficulty.values()[i];
-            String elo = diff.getEloLabel();
-            int eloW = this.font.width(elo);
-            guiGraphics.drawString(this.font, Component.translatable(diff.getTranslationKey()), dx + 6, textY,
-                    selected ? 0xFFE6FFD2 : COLOR_INFO, false);
-            guiGraphics.drawString(this.font, elo, dx + dw - eloW - 5, textY,
-                    selected ? 0xFF9CE359 : COLOR_MUTED, false);
+        guiGraphics.pose().popPose();
+    }
+
+    private record TimeGridSlot(int x, int y, int w, int h, TimeControl timeControl) {
+    }
+
+    private static final TimeControl.TimeCategory[] TIME_GRID_CATEGORIES = {
+            TimeControl.TimeCategory.BULLET,
+            TimeControl.TimeCategory.BLITZ,
+            TimeControl.TimeCategory.RAPID
+    };
+
+    private int[] getTimeControlGridDimensions() {
+        int pad = 6;
+        int cols = 3;
+        int cellGapX = 4;
+        int cellGapY = 3;
+        int btnH = 15;
+        int headerH = this.font.lineHeight + 3;
+        int catGap = 5;
+
+        int maxCellW = 34;
+        for (TimeControl tc : TimeControl.values()) {
+            if (tc.isTimed()) {
+                maxCellW = Math.max(maxCellW, this.font.width(Component.translatable(tc.getTranslationKey())) + 10);
+            }
+        }
+
+        int minCatW = 0;
+        for (TimeControl.TimeCategory cat : TIME_GRID_CATEGORIES) {
+            minCatW = Math.max(minCatW, this.font.width(Component.translatable(cat.getTranslationKey())) + 6);
+        }
+        int unlimW = this.font.width(Component.translatable(TimeControl.UNLIMITED.getTranslationKey())) + 16;
+
+        int gridInnerW = Math.max(cols * maxCellW + (cols - 1) * cellGapX, Math.max(minCatW, unlimW));
+        int cellW = (gridInnerW - (cols - 1) * cellGapX) / cols;
+        int actualInnerW = cols * cellW + (cols - 1) * cellGapX;
+        int dw = pad * 2 + actualInnerW;
+
+        int dh = pad * 2;
+        for (int i = 0; i < TIME_GRID_CATEGORIES.length; i++) {
+            int count = TimeControl.byCategory(TIME_GRID_CATEGORIES[i]).size();
+            int rows = (count + cols - 1) / cols;
+            dh += headerH + rows * btnH + Math.max(0, rows - 1) * cellGapY;
+            if (i < TIME_GRID_CATEGORIES.length - 1) {
+                dh += catGap;
+            }
+        }
+        dh += catGap + btnH;
+
+        return new int[]{dw, dh, pad, cols, cellW, btnH, cellGapX, cellGapY, headerH, catGap, actualInnerW};
+    }
+
+    private List<TimeGridSlot> buildTimeGridSlots(int dx, int dy, int[] dims) {
+        int pad = dims[2];
+        int cols = dims[3];
+        int cellW = dims[4];
+        int btnH = dims[5];
+        int cellGapX = dims[6];
+        int cellGapY = dims[7];
+        int headerH = dims[8];
+        int catGap = dims[9];
+        int innerW = dims[10];
+
+        List<TimeGridSlot> slots = new ArrayList<>(TimeControl.values().length);
+        int curY = dy + pad;
+        for (int c = 0; c < TIME_GRID_CATEGORIES.length; c++) {
+            curY += headerH;
+            List<TimeControl> list = TimeControl.byCategory(TIME_GRID_CATEGORIES[c]);
+            int rows = (list.size() + cols - 1) / cols;
+            for (int r = 0; r < rows; r++) {
+                int rowStart = r * cols;
+                int rowCount = Math.min(cols, list.size() - rowStart);
+                int rowW = rowCount * cellW + Math.max(0, rowCount - 1) * cellGapX;
+                int rowStartX = dx + pad + (innerW - rowW) / 2;
+                int sy = curY + r * (btnH + cellGapY);
+                for (int col = 0; col < rowCount; col++) {
+                    slots.add(new TimeGridSlot(rowStartX + col * (cellW + cellGapX), sy, cellW, btnH, list.get(rowStart + col)));
+                }
+            }
+            curY += rows * btnH + Math.max(0, rows - 1) * cellGapY;
+            if (c < TIME_GRID_CATEGORIES.length - 1) {
+                curY += catGap;
+            }
+        }
+        curY += catGap;
+        slots.add(new TimeGridSlot(dx + pad, curY, innerW, btnH, TimeControl.UNLIMITED));
+        return slots;
+    }
+
+    private void handleTimeControlGridClick(double mouseX, double mouseY) {
+        int[] drop = getDropdownBounds(DropdownKind.TIME_CONTROL);
+        int[] dims = getTimeControlGridDimensions();
+        List<TimeGridSlot> slots = buildTimeGridSlots(drop[0], drop[1], dims);
+
+        TimeControl chosen = null;
+        for (TimeGridSlot slot : slots) {
+            if (mouseX >= slot.x() && mouseX < slot.x() + slot.w()
+                    && mouseY >= slot.y() && mouseY < slot.y() + slot.h()) {
+                chosen = slot.timeControl();
+                break;
+            }
+        }
+
+        this.openDropdown = DropdownKind.NONE;
+        this.suppressHoverAfterSelect = true;
+        this.suppressHoverAtX = (int) mouseX;
+        this.suppressHoverAtY = (int) mouseY;
+
+        if (chosen == null || chosen == gameState.getSelectedTimeControl()) {
+            return;
+        }
+
+        if (gameState.getMode() != ChessGameState.GameMode.ONLINE && gameState.isGameInProgress()) {
+            this.pendingTargetTimeControl = chosen;
+            this.pendingSurrenderAction = PendingSurrenderAction.SELECT_TIME_CONTROL;
+            cancelDrag();
         } else {
-            Component label = getDropdownItemLabel(kind, i);
-            guiGraphics.drawString(this.font, label, dx + 6, textY, selected ? 0xFFE6FFD2 : COLOR_INFO, false);
+            gameState.setSelectedTimeControl(chosen);
+            refreshWidgets();
         }
     }
 
-    guiGraphics.pose().popPose();
-}
+    private void renderTimeControlGrid(GuiGraphics guiGraphics, int mouseX, int mouseY) {
+        int[] drop = getDropdownBounds(DropdownKind.TIME_CONTROL);
+        int[] dims = getTimeControlGridDimensions();
+        int dx = drop[0], dy = drop[1], dw = drop[2], dh = drop[3];
+        int pad = dims[2], cols = dims[3], btnH = dims[5], cellGapY = dims[7], headerH = dims[8], catGap = dims[9];
+        List<TimeGridSlot> slots = buildTimeGridSlots(dx, dy, dims);
+
+        guiGraphics.pose().pushPose();
+        guiGraphics.pose().translate(0.0f, 0.0f, 300.0f);
+
+        guiGraphics.fill(dx - 1, dy - 1, dx + dw + 1, dy + dh + 1, COLOR_PANEL_BORDER);
+        guiGraphics.fill(dx, dy, dx + dw, dy + dh, 0xFA1E1D1A);
+
+        int innerW = dims[10];
+        int curY = dy + pad;
+        for (int c = 0; c < TIME_GRID_CATEGORIES.length; c++) {
+            TimeControl.TimeCategory cat = TIME_GRID_CATEGORIES[c];
+            Component catTitle = Component.translatable(cat.getTranslationKey());
+            guiGraphics.drawString(
+                    this.font,
+                    catTitle,
+                    dx + pad + (innerW - this.font.width(catTitle)) / 2,
+                    curY + 1,
+                    COLOR_MUTED,
+                    false
+            );
+            curY += headerH;
+            int rows = (TimeControl.byCategory(cat).size() + cols - 1) / cols;
+            curY += rows * btnH + Math.max(0, rows - 1) * cellGapY;
+            if (c < TIME_GRID_CATEGORIES.length - 1) {
+                curY += catGap;
+            }
+        }
+
+        TimeControl current = gameState.getSelectedTimeControl();
+        for (TimeGridSlot slot : slots) {
+            boolean hovered = mouseX >= slot.x() && mouseX < slot.x() + slot.w()
+                    && mouseY >= slot.y() && mouseY < slot.y() + slot.h();
+            boolean selected = slot.timeControl() == current;
+
+            int borderCol = selected ? COLOR_ACTIVE_BORDER : (hovered ? 0xFF706D66 : COLOR_PANEL_BORDER);
+            int bgCol = selected ? (hovered ? 0xFF2F4529 : 0xFF263821) : (hovered ? 0xFF383632 : 0xFF282724);
+
+            guiGraphics.fill(slot.x(), slot.y(), slot.x() + slot.w(), slot.y() + slot.h(), borderCol);
+            guiGraphics.fill(slot.x() + 1, slot.y() + 1, slot.x() + slot.w() - 1, slot.y() + slot.h() - 1, bgCol);
+
+            int textY = slot.y() + (slot.h() - this.font.lineHeight) / 2 + 1;
+            int textCol = selected ? 0xFFE6FFD2 : (hovered ? 0xFFFFFFFF : COLOR_INFO);
+            guiGraphics.drawCenteredString(
+                    this.font,
+                    Component.translatable(slot.timeControl().getTranslationKey()),
+                    slot.x() + slot.w() / 2,
+                    textY,
+                    textCol
+            );
+        }
+
+        guiGraphics.pose().popPose();
+    }
 
 private boolean isDropdownItemSelected(DropdownKind kind, int idx) {
     return switch (kind) {
@@ -1797,13 +2033,7 @@ private static Component getModeOptionLabel(ChessGameState.GameMode mode) {
     }
 
     private static float getPieceScaleFactor(PieceType type) {
-        float base = switch (type) {
-            case PAWN -> 0.58f;
-            case KNIGHT, BISHOP, ROOK -> 0.68f;
-            case QUEEN, KING -> 0.74f;
-            default -> 0.68f;
-        };
-        return Math.min(0.95f, base * (ChessConfig.get().getPieceScale() / 0.80f));
+        return PieceThemeManager.getPieceScaleFactor(type, ChessConfig.get().getPieceScale());
     }
 
     private void renderBoard(GuiGraphics guiGraphics, int mouseX, int mouseY) {
@@ -2165,16 +2395,28 @@ private static Component getModeOptionLabel(ChessGameState.GameMode mode) {
             int maxPieceSize
     ) {
         PieceTextures.SpriteInfo sprite = PieceTextures.get(piece);
-        if (sprite != null && sprite.width() > 0 && sprite.height() > 0) {
+        if (sprite != null && sprite.cropW() > 0 && sprite.cropH() > 0) {
             float scale = Math.min(
-                    (float) maxPieceSize / sprite.width(),
-                    (float) maxPieceSize / sprite.height()
+                    (float) maxPieceSize / sprite.cropW(),
+                    (float) maxPieceSize / sprite.cropH()
             );
-            int drawWidth = Math.max(1, Math.round(sprite.width() * scale));
-            int drawHeight = Math.max(1, Math.round(sprite.height() * scale));
+            int drawWidth = Math.max(1, Math.round(sprite.cropW() * scale));
+            int drawHeight = Math.max(1, Math.round(sprite.cropH() * scale));
             int x = boxX + (boxSize - drawWidth) / 2;
             int y = boxY + (boxSize - drawHeight) / 2;
-            guiGraphics.blit(sprite.location(), x, y, 0, 0, drawWidth, drawHeight, drawWidth, drawHeight);
+            guiGraphics.blit(
+                    sprite.location(),
+                    x,
+                    y,
+                    drawWidth,
+                    drawHeight,
+                    (float) sprite.cropX(),
+                    (float) sprite.cropY(),
+                    sprite.cropW(),
+                    sprite.cropH(),
+                    sprite.width(),
+                    sprite.height()
+            );
         }
     }
 
@@ -2465,9 +2707,12 @@ private static Component getModeOptionLabel(ChessGameState.GameMode mode) {
         guiGraphics.fill(dx - 1, dy - 1, dx + dw + 1, dy + dh + 1, COLOR_PANEL_BORDER);
         guiGraphics.fill(dx, dy, dx + dw, dy + dh, COLOR_PANEL_BG);
 
+        boolean isDrawConfirm = pendingSurrenderAction == PendingSurrenderAction.OFFER_DRAW;
         drawWrappedCenteredText(
                 guiGraphics,
-                Component.translatable("gui.twodchessmod.surrender_title"),
+                Component.translatable(isDrawConfirm
+                        ? "gui.twodchessmod.offer_draw_confirm_title"
+                        : "gui.twodchessmod.surrender_title"),
                 dx + dw / 2,
                 dy + 10,
                 dw - 16,
@@ -2477,14 +2722,18 @@ private static Component getModeOptionLabel(ChessGameState.GameMode mode) {
         boolean hoverYes = mouseX >= yesX && mouseX < yesX + btnW && mouseY >= btnY && mouseY < btnY + btnH;
         boolean hoverNo = mouseX >= noX && mouseX < noX + btnW && mouseY >= btnY && mouseY < btnY + btnH;
 
-        guiGraphics.fill(yesX - 1, btnY - 1, yesX + btnW + 1, btnY + btnH + 1, 0xFFE04B4B);
-        guiGraphics.fill(yesX, btnY, yesX + btnW, btnY + btnH, hoverYes ? 0xFF963232 : 0xFF7A2828);
+        int yesBorder = isDrawConfirm ? COLOR_ACTIVE_BORDER : 0xFFE04B4B;
+        int yesBg = isDrawConfirm ? (hoverYes ? 0xFF4E8235 : 0xFF3E6B29) : (hoverYes ? 0xFF963232 : 0xFF7A2828);
+        guiGraphics.fill(yesX - 1, btnY - 1, yesX + btnW + 1, btnY + btnH + 1, yesBorder);
+        guiGraphics.fill(yesX, btnY, yesX + btnW, btnY + btnH, yesBg);
         guiGraphics.drawCenteredString(
                 this.font,
-                Component.translatable("gui.twodchessmod.surrender_confirm"),
+                Component.translatable(isDrawConfirm
+                        ? "gui.twodchessmod.offer_draw_confirm"
+                        : "gui.twodchessmod.surrender_confirm"),
                 yesX + btnW / 2,
                 btnY + (btnH - this.font.lineHeight) / 2,
-                0xFFFFE6E6
+                isDrawConfirm ? 0xFFFFFFFF : 0xFFFFE6E6
         );
 
         guiGraphics.fill(noX - 1, btnY - 1, noX + btnW + 1, btnY + btnH + 1, hoverNo ? 0xFF6B6862 : COLOR_PANEL_BORDER);
@@ -2511,6 +2760,13 @@ private static Component getModeOptionLabel(ChessGameState.GameMode mode) {
         PendingSurrenderAction action = this.pendingSurrenderAction;
         this.pendingSurrenderAction = null;
         if (action == null) {
+            return;
+        }
+
+        if (action == PendingSurrenderAction.OFFER_DRAW) {
+            gameState.sendDrawOffer();
+            cancelDrag();
+            refreshWidgets();
             return;
         }
 
@@ -2653,6 +2909,7 @@ private static Component getModeOptionLabel(ChessGameState.GameMode mode) {
                     switch (hit.action()) {
                         case SPECTATE -> gameState.requestSpectate(hit.playerName());
                         case INVITE -> gameState.sendInvite(hit.playerName());
+                        case ACCEPT_INVITE -> gameState.acceptInvite(hit.playerName());
                         case TOGGLE_IGNORE -> {
                             ChessConfig.get().toggleIgnoredPlayer(hit.playerName());
                             TwoDChessModClient.sendPrivacySync();

@@ -5,11 +5,18 @@ import me.shedaniel.clothconfig2.api.ConfigCategory;
 import me.shedaniel.clothconfig2.api.ConfigEntryBuilder;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import me.shedaniel.clothconfig2.api.AbstractConfigListEntry;
+import me.shedaniel.clothconfig2.gui.entries.TooltipListEntry;
+import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.narration.NarratableEntry;
+import java.util.Optional;
 
 public final class ChessConfigScreen {
     private ChessConfigScreen() {
@@ -31,14 +38,15 @@ public final class ChessConfigScreen {
         // Вкладка 1: Внешний вид
         ConfigCategory appearance = builder.getOrCreateCategory(Component.translatable("config.twodchessmod.cat.appearance"));
 
-        appearance.addEntry(entries.startEnumSelector(
+        AbstractConfigListEntry<BoardTheme> boardThemeEntry = entries.startEnumSelector(
                         Component.translatable("config.twodchessmod.board_theme"),
                         BoardTheme.class,
                         config.getBoardTheme())
                 .setDefaultValue(BoardTheme.CLASSIC)
                 .setEnumNameProvider(e -> Component.translatable(((BoardTheme) e).getTranslationKey()))
                 .setSaveConsumer(config::setBoardTheme)
-                .build());
+                .build();
+        appearance.addEntry(boardThemeEntry);
 
         appearance.addEntry(entries.startColorField(
                         Component.translatable("config.twodchessmod.custom_light_color"),
@@ -54,7 +62,7 @@ public final class ChessConfigScreen {
                 .setSaveConsumer(config::setCustomDarkColor)
                 .build());
 
-        appearance.addEntry(entries.startIntSlider(
+        AbstractConfigListEntry<Integer> pieceScaleEntry = entries.startIntSlider(
                         Component.translatable("config.twodchessmod.piece_scale"),
                         Math.round(config.getPieceScale() * 100.0f),
                         65,
@@ -62,7 +70,43 @@ public final class ChessConfigScreen {
                 .setDefaultValue(80)
                 .setTextGetter(val -> Component.literal(val + "%"))
                 .setSaveConsumer(val -> config.setPieceScale(val / 100.0f))
-                .build());
+                .build();
+        appearance.addEntry(pieceScaleEntry);
+
+        PieceThemePreviewEntry pieceThemeEntry = new PieceThemePreviewEntry(
+                Component.translatable("config.twodchessmod.piece_theme"),
+                config.getPieceThemeId(),
+                () -> PieceThemeManager.DEFAULT_THEME_ID,
+                config::setPieceThemeId,
+                () -> {
+                    Object v = boardThemeEntry.getValue();
+                    return (v instanceof BoardTheme bt) ? bt : config.getBoardTheme();
+                },
+                () -> {
+                    Object v = pieceScaleEntry.getValue();
+                    return (v instanceof Integer pct) ? (pct / 100.0f) : config.getPieceScale();
+                },
+                Optional::empty
+        );
+        appearance.addEntry(pieceThemeEntry);
+
+        appearance.addEntry(new ActionButtonEntry(
+                Component.translatable("config.twodchessmod.open_pieces_folder"),
+                Component.translatable("config.twodchessmod.open_pieces_folder_btn"),
+                () -> {
+                    PieceThemeManager.ensureCustomDirAndReadme();
+                    Util.getPlatform().openFile(PieceThemeManager.getCustomPiecesDir().toFile());
+                }
+        ));
+
+        appearance.addEntry(new ActionButtonEntry(
+                Component.translatable("config.twodchessmod.reload_piece_themes"),
+                Component.translatable("config.twodchessmod.reload_piece_themes_btn"),
+                () -> {
+                    PieceThemeManager.reload();
+                    pieceThemeEntry.onThemesReloaded();
+                }
+        ));
 
         appearance.addEntry(entries.startEnumSelector(
                         Component.translatable("config.twodchessmod.coordinate_mode"),
@@ -130,6 +174,15 @@ public final class ChessConfigScreen {
                 .build());
 
         soundBot.addEntry(entries.startEnumSelector(
+                        Component.translatable("config.twodchessmod.sound_pack"),
+                        ChessConfig.SoundPackMode.class,
+                        config.getSoundPackMode())
+                .setDefaultValue(ChessConfig.SoundPackMode.CHESS)
+                .setEnumNameProvider(e -> Component.translatable(((ChessConfig.SoundPackMode) e).getTranslationKey()))
+                .setSaveConsumer(config::setSoundPackMode)
+                .build());
+
+        soundBot.addEntry(entries.startEnumSelector(
                         Component.translatable("config.twodchessmod.default_difficulty"),
                         BotDifficulty.class,
                         config.getBotDifficulty())
@@ -161,20 +214,89 @@ public final class ChessConfigScreen {
                 .setSaveConsumer(config::setInvitePrivacyMode)
                 .build());
 
-        privacy.addEntry(entries.startStrList(
+        privacy.addEntry(entries.startStrField(
                         Component.translatable("config.twodchessmod.ignored_players"),
-                        config.getIgnoredPlayers())
-                .setDefaultValue(List.of())
-                .setSaveConsumer(config::setIgnoredPlayers)
+                        String.join(", ", config.getIgnoredPlayers()))
+                .setDefaultValue("")
+                .setTooltip(Component.translatable("config.twodchessmod.player_list_tooltip"))
+                .setSaveConsumer(val -> config.setIgnoredPlayers(parsePlayerList(val)))
                 .build());
 
-        privacy.addEntry(entries.startStrList(
+        privacy.addEntry(entries.startStrField(
                         Component.translatable("config.twodchessmod.whitelist_players"),
-                        config.getWhitelistPlayers())
-                .setDefaultValue(List.of())
-                .setSaveConsumer(config::setWhitelistPlayers)
+                        String.join(", ", config.getWhitelistPlayers()))
+                .setDefaultValue("")
+                .setTooltip(Component.translatable("config.twodchessmod.player_list_tooltip"))
+                .setSaveConsumer(val -> config.setWhitelistPlayers(parsePlayerList(val)))
                 .build());
-
         return builder.build();
+    }
+
+    private static List<String> parsePlayerList(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(raw.split("[,\\s]+"))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+    private static final class ActionButtonEntry extends TooltipListEntry<Object> {
+        private final Button button;
+        private final List<Button> widgets;
+
+        ActionButtonEntry(Component fieldName, Component buttonText, Runnable action) {
+            super(fieldName, Optional::empty, false);
+            this.button = Button.builder(buttonText, btn -> action.run()).bounds(0, 0, 120, 20).build();
+            this.widgets = List.of(this.button);
+        }
+
+        @Override
+        public Object getValue() {
+            return null;
+        }
+
+        @Override
+        public Optional<Object> getDefaultValue() {
+            return Optional.empty();
+        }
+
+        @Override
+        public boolean isEdited() {
+            return false;
+        }
+
+        @Override
+        public void save() {
+        }
+
+        @Override
+        public List<? extends GuiEventListener> children() {
+            return this.widgets;
+        }
+
+        @Override
+        public List<? extends NarratableEntry> narratables() {
+            return this.widgets;
+        }
+
+        @Override
+        public void render(
+                GuiGraphics guiGraphics, int index, int y, int x, int entryWidth, int entryHeight,
+                int mouseX, int mouseY, boolean isHovered, float delta
+        ) {
+            super.render(guiGraphics, index, y, x, entryWidth, entryHeight, mouseX, mouseY, isHovered, delta);
+            var font = Minecraft.getInstance().font;
+            int btnW = Math.min(150, Math.max(90, entryWidth / 3));
+            guiGraphics.drawString(
+                    font,
+                    font.plainSubstrByWidth(getDisplayedFieldName().getString(), Math.max(20, entryWidth - btnW - 8)),
+                    x, y + 6, 0xFFFFFFFF, false
+            );
+            this.button.setX(x + entryWidth - btnW);
+            this.button.setY(y + 1);
+            this.button.setWidth(btnW);
+            this.button.render(guiGraphics, mouseX, mouseY, delta);
+        }
     }
 }

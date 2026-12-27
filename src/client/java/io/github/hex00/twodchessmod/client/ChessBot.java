@@ -363,8 +363,11 @@ public final class ChessBot {
             if (score > bestScore) {
                 bestScore = score;
                 bestMove = move;
-                int w = (bestScore >= MATE_THRESHOLD) ? 0 : windowOffset;
-                alpha = Math.max(alpha, bestScore - w);
+                if (windowOffset <= 0) {
+                    alpha = Math.max(alpha, bestScore);
+                } else if (depth > 2) {
+                    alpha = Math.max(alpha, bestScore - windowOffset - 1);
+                }
             }
         }
 
@@ -427,7 +430,11 @@ public final class ChessBot {
             int score;
             board.doMove(move);
             try {
-                score = -negamax(board, depth - 1, ply + 1, -beta, -alpha, ctx);
+                int nextDepth = depth - 1;
+                if (nextDepth == 0 && ply < 10 && board.isKingAttacked()) {
+                    nextDepth = 1;
+                }
+                score = -negamax(board, nextDepth, ply + 1, -beta, -alpha, ctx);
             } finally {
                 board.undoMove();
             }
@@ -496,7 +503,7 @@ public final class ChessBot {
         }
 
         List<Move> candidates = new ArrayList<>();
-        if (inCheck && qDepth >= 4) {
+        if (inCheck && qDepth >= 1) {
             candidates.addAll(legalMoves);
         } else {
             for (Move move : legalMoves) {
@@ -700,6 +707,14 @@ public final class ChessBot {
             }
         }
 
+        if (phase > 6) {
+            if (board.getCastleRight(Side.WHITE) != CastleRight.NONE) {
+                mgWhite += 18;
+            }
+            if (board.getCastleRight(Side.BLACK) != CastleRight.NONE) {
+                mgWhite -= 18;
+            }
+        }
         if (ctx.useKingSafety && phase > 6) {
             mgWhite += evaluateKingSafety(board, Side.WHITE);
             mgWhite -= evaluateKingSafety(board, Side.BLACK);

@@ -1,0 +1,14 @@
+{
+  "move": { "sounds": ["twodchessmod:move"] },
+  "castle": { "sounds": ["twodchessmod:castle"] },
+  "capture": { "sounds": ["twodchessmod:capture"] },
+  "check": { "sounds": ["twodchessmod:check"] },
+  "victory": { "sounds": ["twodchessmod:victory"] },
+  "defeat": { "sounds": ["twodchessmod:defeat"] },
+  "draw": { "sounds": ["twodchessmod:draw"] },
+  "low_time": { "sounds": ["twodchessmod:low_time"] },
+  "challenge": { "sounds": ["twodchessmod:challenge"] },
+  "notify": { "sounds": ["twodchessmod:notify"] },
+  "select": { "sounds": ["twodchessmod:select"] },
+  "error": { "sounds": ["twodchessmod:error"] }
+}

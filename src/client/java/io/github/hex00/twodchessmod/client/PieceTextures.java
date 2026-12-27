@@ -14,7 +14,18 @@ import java.util.Map;
 import java.util.Optional;
 
 public final class PieceTextures {
-    public record SpriteInfo(ResourceLocation location, int width, int height) {
+    public record SpriteInfo(
+            ResourceLocation location,
+            int width,
+            int height,
+            int cropX,
+            int cropY,
+            int cropW,
+            int cropH
+    ) {
+        public SpriteInfo(ResourceLocation location, int width, int height) {
+            this(location, width, height, 0, 0, width, height);
+        }
     }
 
     private static final Map<Piece, ResourceLocation> LOCATIONS = new EnumMap<>(Piece.class);
@@ -44,32 +55,10 @@ public final class PieceTextures {
     }
 
     public static void reloadSizes() {
-        ResourceManager resourceManager = Minecraft.getInstance().getResourceManager();
-        for (Map.Entry<Piece, ResourceLocation> entry : LOCATIONS.entrySet()) {
-            Piece piece = entry.getKey();
-            ResourceLocation location = entry.getValue();
-            int width = 1;
-            int height = 1;
-
-            Optional<Resource> resourceOpt = resourceManager.getResource(location);
-            if (resourceOpt.isPresent()) {
-                try (InputStream stream = resourceOpt.get().open();
-                     NativeImage image = NativeImage.read(stream)) {
-                    width = image.getWidth();
-                    height = image.getHeight();
-                } catch (Exception e) {
-                    TwoDChessMod.LOGGER.warn("Failed to read texture dimensions for {}", location, e);
-                }
-            }
-
-            SPRITES.put(piece, new SpriteInfo(location, width, height));
-        }
+        PieceThemeManager.ensureLoaded();
     }
 
     public static SpriteInfo get(Piece piece) {
-        if (SPRITES.isEmpty()) {
-            reloadSizes();
-        }
-        return SPRITES.get(piece);
+        return PieceThemeManager.getCurrentSprite(piece);
     }
 }

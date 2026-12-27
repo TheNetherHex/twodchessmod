@@ -52,6 +52,21 @@ public final class ChessConfig {
         }
     }
 
+    public enum SoundPackMode {
+        CHESS("sound_pack.twodchessmod.chess"),
+        VANILLA("sound_pack.twodchessmod.vanilla");
+
+        private final String translationKey;
+
+        SoundPackMode(String translationKey) {
+            this.translationKey = translationKey;
+        }
+
+        public String getTranslationKey() {
+            return translationKey;
+        }
+    }
+
     public enum InvitePrivacyMode {
         NORMAL("privacy.twodchessmod.normal"),
         WHITELIST("privacy.twodchessmod.whitelist");
@@ -75,6 +90,7 @@ public final class ChessConfig {
         String boardTheme = BoardTheme.CLASSIC.name();
         int customLightColor = 0xEEEED2;
         int customDarkColor = 0x769656;
+        String pieceThemeId = PieceThemeManager.DEFAULT_THEME_ID;
         float pieceScale = 0.80f;
         String coordinateMode = CoordinateMode.INSIDE.name();
         boolean showLegalMoves = true;
@@ -85,6 +101,7 @@ public final class ChessConfig {
 
         boolean soundEnabled = true;
         float soundVolume = 0.70f;
+        String soundPackMode = SoundPackMode.CHESS.name();
         String defaultBotDifficulty = BotDifficulty.AMATEUR.name();
         String botDifficulty;
         int botTimeLimitMs = 2000;
@@ -97,6 +114,7 @@ public final class ChessConfig {
     private BoardTheme boardTheme = BoardTheme.CLASSIC;
     private int customLightColor = 0xEEEED2;
     private int customDarkColor = 0x769656;
+    private String pieceThemeId = PieceThemeManager.DEFAULT_THEME_ID;
     private float pieceScale = 0.80f;
     private CoordinateMode coordinateMode = CoordinateMode.INSIDE;
     private boolean showLegalMoves = true;
@@ -107,6 +125,7 @@ public final class ChessConfig {
 
     private boolean soundEnabled = true;
     private float soundVolume = 0.70f;
+    private SoundPackMode soundPackMode = SoundPackMode.CHESS;
     private BotDifficulty defaultBotDifficulty = BotDifficulty.AMATEUR;
     private int botTimeLimitMs = 2000;
     private InvitePrivacyMode invitePrivacyMode = InvitePrivacyMode.NORMAL;
@@ -142,6 +161,9 @@ public final class ChessConfig {
                 }
                 this.customLightColor = data.customLightColor & 0x00FFFFFF;
                 this.customDarkColor = data.customDarkColor & 0x00FFFFFF;
+                this.pieceThemeId = (data.pieceThemeId != null && !data.pieceThemeId.isBlank())
+                        ? data.pieceThemeId.trim()
+                        : PieceThemeManager.DEFAULT_THEME_ID;
                 this.pieceScale = clampFloat(data.pieceScale, 0.65f, 0.95f);
                 this.coordinateMode = parseEnum(CoordinateMode.class, data.coordinateMode, CoordinateMode.INSIDE);
                 this.showLegalMoves = data.showLegalMoves;
@@ -152,6 +174,7 @@ public final class ChessConfig {
 
                 this.soundEnabled = data.soundEnabled;
                 this.soundVolume = clampFloat(data.soundVolume, 0.0f, 1.0f);
+                this.soundPackMode = parseEnum(SoundPackMode.class, data.soundPackMode, SoundPackMode.CHESS);
 
                 String diffRaw = (data.defaultBotDifficulty != null && !data.defaultBotDifficulty.isBlank())
                         ? data.defaultBotDifficulty
@@ -197,6 +220,7 @@ public final class ChessConfig {
         data.boardTheme = this.boardTheme.name();
         data.customLightColor = this.customLightColor & 0x00FFFFFF;
         data.customDarkColor = this.customDarkColor & 0x00FFFFFF;
+        data.pieceThemeId = getPieceThemeId();
         data.pieceScale = this.pieceScale;
         data.coordinateMode = this.coordinateMode.name();
         data.showLegalMoves = this.showLegalMoves;
@@ -207,6 +231,7 @@ public final class ChessConfig {
 
         data.soundEnabled = this.soundEnabled;
         data.soundVolume = this.soundVolume;
+        data.soundPackMode = this.soundPackMode.name();
         data.defaultBotDifficulty = this.defaultBotDifficulty.name();
         data.botTimeLimitMs = this.botTimeLimitMs;
         this.ignoredPlayers = normalizeNameList(this.ignoredPlayers);
@@ -432,4 +457,21 @@ public final class ChessConfig {
         return setPlayerIgnored(name, nowIgnored);
     }
 
+    public SoundPackMode getSoundPackMode() {
+        return soundPackMode != null ? soundPackMode : SoundPackMode.CHESS;
+    }
+
+    public void setSoundPackMode(SoundPackMode soundPackMode) {
+        this.soundPackMode = soundPackMode != null ? soundPackMode : SoundPackMode.CHESS;
+    }
+
+    public String getPieceThemeId() {
+        return (pieceThemeId != null && !pieceThemeId.isBlank()) ? pieceThemeId : PieceThemeManager.DEFAULT_THEME_ID;
+    }
+
+    public void setPieceThemeId(String pieceThemeId) {
+        this.pieceThemeId = (pieceThemeId != null && !pieceThemeId.isBlank())
+                ? pieceThemeId.trim()
+                : PieceThemeManager.DEFAULT_THEME_ID;
+    }
 }

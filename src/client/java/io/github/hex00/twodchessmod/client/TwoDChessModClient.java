@@ -15,9 +15,11 @@ import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 import io.github.hex00.twodchessmod.network.ChessIgnoreSyncS2CPayload;
 import io.github.hex00.twodchessmod.network.SyncPrivacyC2SPayload;
+import net.minecraft.client.gui.components.toasts.SystemToast;
 
 
 public class TwoDChessModClient implements ClientModInitializer {
+	private static final SystemToast.SystemToastId CHESS_INVITE_TOAST_ID = new SystemToast.SystemToastId();
 	public static ChessGameState GAME_STATE;
 
 	private static KeyMapping openBoardKey;
@@ -25,6 +27,7 @@ public class TwoDChessModClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		ChessConfig.get();
+		PieceThemeManager.ensureCustomDirAndReadme();
 		GAME_STATE = new ChessGameState();
 
 		openBoardKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
@@ -43,6 +46,7 @@ public class TwoDChessModClient implements ClientModInitializer {
 		});
 
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+			GAME_STATE.clearIncomingInvites();
 			GAME_STATE.clearOnlineMatch();
 			GAME_STATE.clearServerPlayerCache();
 		});
@@ -59,6 +63,52 @@ public class TwoDChessModClient implements ClientModInitializer {
 
 
 	private void registerClientReceivers() {
+		ClientPlayNetworking.registerGlobalReceiver(ChessInviteReceivedS2CPayload.TYPE, (payload, context) -> {
+			Minecraft client = context.client();
+			client.execute(() -> {
+				GAME_STATE.addIncomingInvite(payload.inviterUuid(), payload.inviterName(), payload.ttlMs());
+				Component title = Component.translatable("toast.twodchessmod.invite_title");
+				Component body = Component.translatable("toast.twodchessmod.invite_body", payload.inviterName());
+				client.getToasts().addToast(SystemToast.multiline(client, CHESS_INVITE_TOAST_ID, title, body));
+			});
+		});
+
+		ClientPlayNetworking.registerGlobalReceiver(ChessInviteRemovedS2CPayload.TYPE, (payload, context) -> {
+			Minecraft client = context.client();
+			client.execute(() -> {
+				if (payload.clearAll()) {
+					GAME_STATE.clearIncomingInvites();
+				} else {
+					GAME_STATE.removeIncomingInvite(payload.inviterUuid());
+				}
+			});
+		});
+
+		ClientPlayNetworking.registerGlobalReceiver(VoteStateS2CPayload.TYPE, (payload, context) -> {
+			Minecraft client = context.client();
+			client.execute(() -> {
+				if (client.screen instanceof ChessVoteScreen voteScreen) {
+					voteScreen.updateState(payload);
+				} else {
+					client.setScreen(new ChessVoteScreen(payload));
+				}
+			});
+		});
+
+		ClientPlayNetworking.registerGlobalReceiver(VoteCloseS2CPayload.TYPE, (payload, context) -> {
+			Minecraft client = context.client();
+			client.execute(() -> {
+				if (client.screen instanceof ChessVoteScreen) {
+					client.setScreen(null);
+				}
+				if (!payload.translationKey().isEmpty() && client.player != null) {
+					Component msg = payload.arg().isEmpty()
+							? Component.translatableWithFallback(payload.translationKey(), payload.fallbackMessage())
+							: Component.translatableWithFallback(payload.translationKey(), payload.fallbackMessage(), payload.arg());
+					client.player.displayClientMessage(msg, false);
+				}
+			});
+		});
 		ClientPlayNetworking.registerGlobalReceiver(ChessIgnoreSyncS2CPayload.TYPE, (payload, context) -> {
 			Minecraft client = context.client();
 			client.execute(() -> ChessConfig.get().setPlayerIgnored(payload.playerName(), payload.ignored()));
@@ -138,6 +188,7 @@ public class TwoDChessModClient implements ClientModInitializer {
 				if (payload.resyncFen() && GAME_STATE.isOnlineMatchActive()) {
 					GAME_STATE.resyncOnlineFen(payload.fen());
 				}
+				GAME_STATE.handleServerError(payload.translationKey());
 				Component msg = payload.arg().isEmpty()
 						? Component.translatableWithFallback(payload.translationKey(), payload.fallbackMessage())
 						: Component.translatableWithFallback(payload.translationKey(), payload.fallbackMessage(), payload.arg());
