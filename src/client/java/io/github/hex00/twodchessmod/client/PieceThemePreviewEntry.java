@@ -212,32 +212,17 @@ public class PieceThemePreviewEntry extends TooltipListEntry<String> {
             for (int col = 0; col < 6; col++) {
                 Piece piece = PREVIEW_PIECES[row][col];
                 PieceTextures.SpriteInfo sprite = PieceThemeManager.getSprite(this.value, piece);
-                if (sprite != null && sprite.cropW() > 0 && sprite.cropH() > 0) {
-                    int maxPieceSize = Math.max(6, Math.round(
-                            cellSize * PieceThemeManager.getPieceScaleFactor(piece.getPieceType(), configScale)
-                    ));
-                    float scale = Math.min(
-                            (float) maxPieceSize / sprite.cropW(),
-                            (float) maxPieceSize / sprite.cropH()
-                    );
-                    int dw = Math.max(1, Math.round(sprite.cropW() * scale));
-                    int dh = Math.max(1, Math.round(sprite.cropH() * scale));
-                    int px = gridX + col * cellSize + (cellSize - dw) / 2;
-                    int sy = gridY + row * cellSize + (cellSize - dh) / 2;
-                    guiGraphics.blit(
-                            sprite.location(),
-                            px,
-                            sy,
-                            dw,
-                            dh,
-                            (float) sprite.cropX(),
-                            (float) sprite.cropY(),
-                            sprite.cropW(),
-                            sprite.cropH(),
-                            sprite.width(),
-                            sprite.height()
-                    );
-                }
+                int maxPieceSize = Math.max(6, Math.round(
+                        cellSize * PieceThemeManager.getPieceScaleFactor(piece.getPieceType(), configScale)
+                ));
+                ChessUiHelper.drawPieceFitted(
+                        guiGraphics,
+                        sprite,
+                        gridX + col * cellSize,
+                        gridY + row * cellSize,
+                        cellSize,
+                        maxPieceSize
+                );
             }
         }
         RenderSystem.disableBlend();

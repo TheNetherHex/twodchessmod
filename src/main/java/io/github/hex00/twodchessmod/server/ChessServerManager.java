@@ -3,6 +3,7 @@ package io.github.hex00.twodchessmod.server;
 import com.github.bhlangonijr.chesslib.Board;
 import com.github.bhlangonijr.chesslib.Side;
 import com.github.bhlangonijr.chesslib.move.Move;
+import io.github.hex00.twodchessmod.chess.MatchStatus;
 import io.github.hex00.twodchessmod.chess.TimeControl;
 import io.github.hex00.twodchessmod.network.ChessDrawOfferS2CPayload;
 import io.github.hex00.twodchessmod.network.ChessErrorS2CPayload;
@@ -38,12 +39,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 public final class ChessServerManager {
     private static final long INVITE_TTL_MILLIS = 60_000L;
     private static final long INVITE_TARGET_COOLDOWN_MS = 25_000L;
     private static final long INVITE_GLOBAL_COOLDOWN_MS = 5_000L;
+    private static int cleanupCounter = 0;
+    private static final Map<UUID, Long> LAST_LIST_REQUEST = new HashMap<>();
 
     private static final class PrivacyData {
         boolean whitelistMode = false;
@@ -123,6 +125,7 @@ public final class ChessServerManager {
         SPECTATING_MATCHES.clear(); pendingSyncTicks = -1;
         ACTIVE_MATCHES.clear();
         PENDING_INVITES.clear();
+        LAST_LIST_REQUEST.clear(); cleanupCounter = 0;
     }
 
     private static void cleanupExpiredInvites() {
@@ -131,6 +134,10 @@ public final class ChessServerManager {
     }
 
     public static void tick(MinecraftServer server) {
+        if (++cleanupCounter >= 20) {
+            cleanupCounter = 0;
+            cleanupExpiredInvites();
+        }
         if (pendingSyncTicks > 0) {
             pendingSyncTicks--;
         } else if (pendingSyncTicks == 0) {
@@ -240,6 +247,12 @@ public final class ChessServerManager {
     }
 
     public static void sendPlayerList(MinecraftServer server, ServerPlayer target) {
+        long now = System.currentTimeMillis();
+        Long last = LAST_LIST_REQUEST.get(target.getUUID());
+        if (last != null && now - last < 1_000L) {
+            return;
+        }
+        LAST_LIST_REQUEST.put(target.getUUID(), now);
         if (target == null || !ServerPlayNetworking.canSend(target, PlayerListSyncS2CPayload.TYPE)) {
             return;
         }
@@ -319,7 +332,7 @@ public final class ChessServerManager {
                 match.board.getFen(),
                 "",
                 "",
-                "TIMEOUT",
+                MatchStatus.TIMEOUT.name(),
                 winnerSide,
                 match.whiteTimeMs,
                 match.blackTimeMs,
@@ -654,11 +667,13 @@ public final class ChessServerManager {
         String fen = match.board.getFen();
         sendSafe(white, new ChessMatchStartS2CPayload(
                 black.getScoreboardName(), true, fen,
-                match.whiteTimeMs, match.blackTimeMs, match.incrementMs, match.lastMoveTimestampMs
+                match.whiteTimeMs, match.blackTimeMs, match.incrementMs, match.lastMoveTimestampMs,
+                match.timeControl.getId()
         ));
         sendSafe(black, new ChessMatchStartS2CPayload(
                 white.getScoreboardName(), false, fen,
-                match.whiteTimeMs, match.blackTimeMs, match.incrementMs, match.lastMoveTimestampMs
+                match.whiteTimeMs, match.blackTimeMs, match.incrementMs, match.lastMoveTimestampMs,
+                match.timeControl.getId()
         ));
 
         Component startMsg = Component.translatableWithFallback(
@@ -811,10 +826,15 @@ public final class ChessServerManager {
             }
         }
 
+        if (chosenMove == null) {
+            sendError(player, "message.twodchessmod.illegal_move", "Illegal move.", "", true, match.board.getFen());
+            return;
+        }
+
         boolean isCapture = ChessNotationHelper.isCaptureMove(match.board, chosenMove.getFrom(), chosenMove.getTo());
         String sanBase = ChessNotationHelper.formatSanBase(match.board, chosenMove, isCapture);
 
-        if (chosenMove == null || !match.board.doMove(chosenMove)) {
+        if (!match.board.doMove(chosenMove)) {
             sendError(player, "message.twodchessmod.illegal_move", "Illegal move.", "", true, match.board.getFen());
             return;
         }
@@ -835,20 +855,20 @@ public final class ChessServerManager {
         String statusCode;
         String winnerSide = "";
         if (match.board.isMated()) {
-            statusCode = "CHECKMATE";
+            statusCode = MatchStatus.CHECKMATE.name();
             winnerSide = match.board.getSideToMove().flip().name();
         } else if (match.board.isStaleMate()) {
-            statusCode = "STALEMATE";
+            statusCode = MatchStatus.STALEMATE.name();
         } else if (match.board.isDraw()) {
-            statusCode = "DRAW";
+            statusCode = MatchStatus.DRAW.name();
         } else {
-            statusCode = "PLAYING";
+            statusCode = MatchStatus.PLAYING.name();
         }
 
         if (match.timeControl.isTimed()) {
             long elapsed = Math.max(0L, now - match.lastMoveTimestampMs);
             long updated = Math.max(0L, (playerSide == Side.WHITE ? match.whiteTimeMs : match.blackTimeMs) - elapsed);
-            if ("PLAYING".equals(statusCode)) {
+            if (MatchStatus.PLAYING.name().equals(statusCode)) {
                 updated += match.incrementMs;
             }
             if (playerSide == Side.WHITE) {
@@ -882,7 +902,7 @@ public final class ChessServerManager {
 
         sendToMatchAndSpectators(server, match, update);
 
-        if (!"PLAYING".equals(statusCode)) {
+        if (!MatchStatus.PLAYING.name().equals(statusCode)) {
             finishMatch(match);
             broadcastPlayerList(server, null);
         }
@@ -992,7 +1012,7 @@ public final class ChessServerManager {
                     match.board.getFen(),
                     "",
                     "",
-                    "DRAW_AGREED",
+                    MatchStatus.DRAW_AGREED.name(),
                     "",
                     match.whiteTimeMs,
                     match.blackTimeMs,
@@ -1056,7 +1076,7 @@ public final class ChessServerManager {
                 match.board.getFen(),
                 "",
                 "",
-                "RESIGN",
+                MatchStatus.RESIGN.name(),
                 winnerSide,
                 match.whiteTimeMs,
                 match.blackTimeMs,
@@ -1086,8 +1106,11 @@ public final class ChessServerManager {
     }
 
     public static void onPlayerDisconnect(MinecraftServer server, ServerPlayer player) {
+        LAST_LIST_REQUEST.remove(player.getUUID());
         PRIVACY_SETTINGS.remove(player.getUUID());
         LAST_INVITE_GLOBAL.remove(player.getUUID());
+        LAST_INVITE_TO_TARGET.keySet().removeIf(k ->
+                k.inviterId().equals(player.getUUID()) || k.targetId().equals(player.getUUID()));
         leaveSpectate(server, player);
         removeInvitesInvolving(server, player.getUUID());
         VotingSession voting = VOTING_SESSIONS.remove(player.getUUID());
@@ -1122,7 +1145,7 @@ public final class ChessServerManager {
                 match.board.getFen(),
                 "",
                 "",
-                "DISCONNECT",
+                MatchStatus.DISCONNECT.name(),
                 winnerSide,
                 match.whiteTimeMs,
                 match.blackTimeMs,
@@ -1201,7 +1224,8 @@ public final class ChessServerManager {
                 match.whiteTimeMs,
                 match.blackTimeMs,
                 match.incrementMs,
-                match.lastMoveTimestampMs
+                match.lastMoveTimestampMs,
+                match.timeControl.getId()
         ));
         return 1;
     }

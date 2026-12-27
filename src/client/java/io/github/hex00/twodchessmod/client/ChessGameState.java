@@ -1,5 +1,6 @@
 package io.github.hex00.twodchessmod.client;
 
+import io.github.hex00.twodchessmod.chess.MatchStatus;
 import io.github.hex00.twodchessmod.network.PlayerListSyncS2CPayload;
 import io.github.hex00.twodchessmod.network.RequestPlayerListC2SPayload;
 import io.github.hex00.twodchessmod.network.SpectateRequestC2SPayload;
@@ -22,6 +23,8 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import io.github.hex00.twodchessmod.network.ChessInviteResponseC2SPayload;
+import io.github.hex00.twodchessmod.chess.ChessNotationHelper;
+import io.github.hex00.twodchessmod.chess.MatchStatus;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -124,6 +127,8 @@ public class ChessGameState {
     private long localClockLastTickNanos = 0L;
     private boolean localTimedOut = false;
     private Side localTimedOutSide = Side.WHITE;
+    private Piece[][] cachedPreviewPieces;
+    private long cachedPreviewVersion = -1L;
 
     // Анимация и премувы
     private MoveAnimation activeAnimation;
@@ -604,7 +609,7 @@ public class ChessGameState {
         this.incomingDrawOfferFrom = "";
         this.drawOfferSent = false;
         this.onlineFinished = true;
-        this.onlineEndStatus = "RESIGN";
+        this.onlineEndStatus = MatchStatus.RESIGN.name();
         this.onlineWinnerSide = (this.onlineMySide == Side.WHITE) ? "BLACK" : "WHITE";
         ChessSounds.playDefeat();
         this.stateVersion++;
@@ -773,7 +778,8 @@ public class ChessGameState {
             long whiteTimeMs,
             long blackTimeMs,
             long incrementMs,
-            long lastMoveServerTimestamp
+            long lastMoveServerTimestamp,
+            String timeControlId
     ) {
         this.onlineLowTimePlayed = false;
         this.mode = GameMode.ONLINE;
@@ -802,9 +808,7 @@ public class ChessGameState {
         this.incomingDrawOfferFrom = "";
         this.drawOfferSent = false;
         updateOnlineClocks(whiteTimeMs, blackTimeMs, incrementMs, lastMoveServerTimestamp);
-        this.onlinePgnTimeControl = whiteTimeMs > 0L
-                ? ((whiteTimeMs / 1000L) + "+" + (incrementMs / 1000L))
-                : "-";
+        this.onlinePgnTimeControl = TimeControl.fromId(timeControlId).toPgnTagValue();
         this.activeAnimation = null;
         this.premoveQueue.clear();
         this.stateVersion++;
@@ -837,7 +841,7 @@ public class ChessGameState {
                 fromSq = Square.valueOf(lastFrom.toUpperCase(Locale.ROOT));
                 toSq = Square.valueOf(lastTo.toUpperCase(Locale.ROOT));
                 movingPieceBefore = this.onlineBoard.getPiece(fromSq);
-                isCapture = isCaptureMove(this.onlineBoard, fromSq, toSq);
+                isCapture = ChessNotationHelper.isCaptureMove(this.onlineBoard, fromSq, toSq);
                 isCastle = movingPieceBefore.getPieceType() == PieceType.KING
                         && Math.abs(fromSq.getFile().ordinal() - toSq.getFile().ordinal()) == 2;
                 this.onlineLastMove = new Move(fromSq, toSq);
@@ -871,7 +875,7 @@ public class ChessGameState {
             boolean isCheck = this.onlineBoard.isKingAttacked();
             boolean isMate = this.onlineBoard.isMated();
 
-            this.onlineMoveHistory.add(formatMoveNotation(
+            this.onlineMoveHistory.add(ChessNotationHelper.formatMoveNotation(
                     fromSq,
                     toSq,
                     promoType,
@@ -884,9 +888,9 @@ public class ChessGameState {
             Move sanMove = new Move(
                     fromSq,
                     toSq,
-                    promoType == PieceType.NONE ? Piece.NONE : getPromotionPiece(sideBeforeUpdate, promoType)
+                    promoType == PieceType.NONE ? Piece.NONE : ChessNotationHelper.getPromotionPiece(sideBeforeUpdate, promoType)
             );
-            this.onlineSanHistory.add(formatSan(prevBoard, sanMove, isCapture, isCheck, isMate));
+            this.onlineSanHistory.add(ChessNotationHelper.formatSan(prevBoard, sanMove, isCapture, isCheck, isMate));
 
             boolean skipAnim = false;
             if (!onlineSpectating && sideBeforeUpdate == onlineMySide && suppressNextOnlineAnimation) {
@@ -898,7 +902,7 @@ public class ChessGameState {
             }
         }
 
-        boolean ended = !"PLAYING".equals(statusCode);
+        boolean ended = !MatchStatus.PLAYING.name().equals(statusCode);
         if (ended) {
             boolean wasFinished = this.onlineFinished;
             this.onlineFinished = true;
@@ -906,7 +910,7 @@ public class ChessGameState {
             this.onlineWinnerSide = winnerSide == null ? "" : winnerSide;
             this.premoveQueue.clear();
             if (!wasFinished) {
-                if ("STALEMATE".equals(statusCode) || "DRAW".equals(statusCode) || "DRAW_AGREED".equals(statusCode)) {
+                if (MatchStatus.STALEMATE.name().equals(statusCode) || MatchStatus.DRAW.name().equals(statusCode) || MatchStatus.DRAW_AGREED.name().equals(statusCode)) {
                     ChessSounds.playDraw();
                 } else if (onlineSpectating
                         || (onlineMySide == Side.WHITE && "WHITE".equals(winnerSide))
@@ -1072,9 +1076,9 @@ public class ChessGameState {
             if (legal.getFrom() == move.getFrom()
                     && legal.getTo() == move.getTo()
                     && legal.getPromotion() == move.getPromotion()) {
-                boolean isCapture = isCaptureMove(localBoard, legal.getFrom(), legal.getTo());
+                boolean isCapture = ChessNotationHelper.isCaptureMove(localBoard, legal.getFrom(), legal.getTo());
                 Side movedSide = localBoard.getSideToMove();
-                String sanBase = formatSanBase(localBoard, legal, isCapture);
+                String sanBase = ChessNotationHelper.formatSanBase(localBoard, legal, isCapture);
                 boolean isCastle = isCastlingMove(localBoard, legal.getFrom(), legal.getTo());
 
                 if (localBoard.doMove(legal)) {
@@ -1084,7 +1088,7 @@ public class ChessGameState {
                     boolean isCheck = this.localBoard.isKingAttacked();
                     boolean isMate = this.localBoard.isMated();
 
-                    this.localMoveHistory.add(formatMoveNotation(
+                    this.localMoveHistory.add(ChessNotationHelper.formatMoveNotation(
                             legal.getFrom(),
                             legal.getTo(),
                             legal.getPromotion().getPieceType(),
@@ -1144,6 +1148,10 @@ public class ChessGameState {
     }
 
     public Piece[][] getPreviewPieces() {
+        if (this.cachedPreviewPieces != null && this.cachedPreviewVersion == this.stateVersion) {
+            return this.cachedPreviewPieces;
+        }
+
         Board board = getBoard();
         Piece[][] grid = new Piece[8][8];
         for (int file = 0; file < 8; file++) {
@@ -1164,6 +1172,9 @@ public class ChessGameState {
         for (Premove premove : premoveQueue) {
             applyVirtualMoveToGrid(grid, premove.from(), premove.to(), premove.promotion());
         }
+
+        this.cachedPreviewPieces = grid;
+        this.cachedPreviewVersion = this.stateVersion;
         return grid;
     }
 
@@ -1184,7 +1195,7 @@ public class ChessGameState {
             PieceType promoType = (promotion == null || promotion == PieceType.NONE)
                     ? PieceType.QUEEN
                     : promotion;
-            moving = getPromotionPiece(moving.getPieceSide(), promoType);
+            moving = ChessNotationHelper.getPromotionPiece(moving.getPieceSide(), promoType);
         }
 
         if (moving.getPieceType() == PieceType.KING && Math.abs(toFile - fromFile) == 2 && fromRank == toRank) {
@@ -1325,33 +1336,6 @@ public class ChessGameState {
         };
     }
 
-    private static Piece getPromotionPiece(Side side, PieceType type) {
-        if (side == Side.WHITE) {
-            return switch (type) {
-                case QUEEN -> Piece.WHITE_QUEEN;
-                case ROOK -> Piece.WHITE_ROOK;
-                case BISHOP -> Piece.WHITE_BISHOP;
-                case KNIGHT -> Piece.WHITE_KNIGHT;
-                default -> Piece.WHITE_QUEEN;
-            };
-        }
-        return switch (type) {
-            case QUEEN -> Piece.BLACK_QUEEN;
-            case ROOK -> Piece.BLACK_ROOK;
-            case BISHOP -> Piece.BLACK_BISHOP;
-            case KNIGHT -> Piece.BLACK_KNIGHT;
-            default -> Piece.BLACK_QUEEN;
-        };
-    }
-
-    private static boolean isCaptureMove(Board board, Square from, Square to) {
-        if (board.getPiece(to) != Piece.NONE) {
-            return true;
-        }
-        Piece moving = board.getPiece(from);
-        return moving.getPieceType() == PieceType.PAWN && from.getFile() != to.getFile();
-    }
-
     private static boolean isCastlingMove(Board boardBefore, Square from, Square to) {
         Piece moving = boardBefore.getPiece(from);
         return moving.getPieceType() == PieceType.KING
@@ -1383,109 +1367,6 @@ public class ChessGameState {
         } else {
             ChessSounds.playMove();
         }
-    }
-
-    private static String formatMoveNotation(
-            Square from,
-            Square to,
-            PieceType promotionType,
-            boolean check,
-            boolean mate
-    ) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(from.toString().toLowerCase(Locale.ROOT));
-        sb.append('-');
-        sb.append(to.toString().toLowerCase(Locale.ROOT));
-        if (promotionType != null && promotionType != PieceType.NONE) {
-            switch (promotionType) {
-                case QUEEN -> sb.append("=Q");
-                case ROOK -> sb.append("=R");
-                case BISHOP -> sb.append("=B");
-                case KNIGHT -> sb.append("=N");
-                default -> {
-                }
-            }
-        }
-        if (mate) {
-            sb.append('#');
-        } else if (check) {
-            sb.append('+');
-        }
-        return sb.toString();
-    }
-
-    private static String formatSan(Board boardBefore, Move move, boolean isCapture, boolean check, boolean mate) {
-        return formatSanBase(boardBefore, move, isCapture) + (mate ? "#" : (check ? "+" : ""));
-    }
-
-    private static String formatSanBase(Board boardBefore, Move move, boolean isCapture) {
-        Piece moving = boardBefore.getPiece(move.getFrom());
-        if (moving == Piece.NONE) {
-            return move.toString().toLowerCase(Locale.ROOT);
-        }
-        PieceType type = moving.getPieceType();
-        if (type == PieceType.KING && Math.abs(move.getTo().getFile().ordinal() - move.getFrom().getFile().ordinal()) == 2) {
-            return move.getTo().getFile().ordinal() == 6 ? "O-O" : "O-O-O";
-        }
-
-        StringBuilder sb = new StringBuilder();
-        String fromStr = move.getFrom().toString().toLowerCase(Locale.ROOT);
-        String toStr = move.getTo().toString().toLowerCase(Locale.ROOT);
-
-        if (type == PieceType.PAWN) {
-            if (isCapture) {
-                sb.append(fromStr.charAt(0)).append('x');
-            }
-            sb.append(toStr);
-            if (move.getPromotion() != Piece.NONE) {
-                sb.append('=').append(pieceLetter(move.getPromotion().getPieceType()));
-            }
-            return sb.toString();
-        }
-
-        sb.append(pieceLetter(type));
-        boolean sameTargetExists = false;
-        boolean sameFile = false;
-        boolean sameRank = false;
-        for (Move other : boardBefore.legalMoves()) {
-            if (other.getFrom() != move.getFrom() && other.getTo() == move.getTo()) {
-                Piece otherPiece = boardBefore.getPiece(other.getFrom());
-                if (otherPiece.getPieceType() == type && otherPiece.getPieceSide() == moving.getPieceSide()) {
-                    sameTargetExists = true;
-                    if (other.getFrom().getFile() == move.getFrom().getFile()) {
-                        sameFile = true;
-                    }
-                    if (other.getFrom().getRank() == move.getFrom().getRank()) {
-                        sameRank = true;
-                    }
-                }
-            }
-        }
-        if (sameTargetExists) {
-            if (!sameFile) {
-                sb.append(fromStr.charAt(0));
-            } else if (!sameRank) {
-                sb.append(fromStr.charAt(1));
-            } else {
-                sb.append(fromStr);
-            }
-        }
-        if (isCapture) {
-            sb.append('x');
-        }
-        sb.append(toStr);
-        return sb.toString();
-    }
-
-    private static char pieceLetter(PieceType type) {
-        return switch (type) {
-            case KNIGHT -> 'N';
-            case BISHOP -> 'B';
-            case ROOK -> 'R';
-            case QUEEN -> 'Q';
-            case KING -> 'K';
-            default -> 'P';
-        };
     }
 
     private void maybeTriggerBotMove() {

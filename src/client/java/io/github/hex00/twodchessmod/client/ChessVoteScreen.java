@@ -12,8 +12,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -177,9 +175,9 @@ public class ChessVoteScreen extends Screen {
 
         Minecraft mc = Minecraft.getInstance();
         ResourceLocation mySkin = mc.player != null
-                ? resolvePlayerSkin(mc.player.getUUID(), mc.player.getScoreboardName())
+                ? ChessUiHelper.resolvePlayerSkin(mc.player.getUUID(), mc.player.getScoreboardName())
                 : DefaultPlayerSkin.getDefaultTexture();
-        ResourceLocation oppSkin = resolvePlayerSkin(this.opponentUuid, this.opponentName);
+        ResourceLocation oppSkin = ChessUiHelper.resolvePlayerSkin(this.opponentUuid, this.opponentName);
 
         int curY = wy + headerH + 6;
         int contentX = wx + pad;
@@ -499,26 +497,5 @@ public class ChessVoteScreen extends Screen {
 
     private static boolean isInside(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
-    }
-
-    private static ResourceLocation resolvePlayerSkin(UUID uuid, String fallbackName) {
-        Minecraft mc = Minecraft.getInstance();
-        ClientPacketListener conn = mc.getConnection();
-        if (conn != null) {
-            if (uuid != null) {
-                PlayerInfo info = conn.getPlayerInfo(uuid);
-                if (info != null) {
-                    return info.getSkin().texture();
-                }
-            }
-            if (fallbackName != null && !fallbackName.isBlank()) {
-                for (PlayerInfo info : conn.getOnlinePlayers()) {
-                    if (info.getProfile().getName().equalsIgnoreCase(fallbackName)) {
-                        return info.getSkin().texture();
-                    }
-                }
-            }
-        }
-        return uuid != null ? DefaultPlayerSkin.get(uuid).texture() : DefaultPlayerSkin.getDefaultTexture();
     }
 }

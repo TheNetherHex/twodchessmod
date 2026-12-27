@@ -12,7 +12,8 @@ public record ChessMatchStartS2CPayload(
         long whiteTimeMs,
         long blackTimeMs,
         long incrementMs,
-        long lastMoveServerTimestamp
+        long lastMoveServerTimestamp,
+        String timeControlId
 ) implements CustomPacketPayload {
     public static final Type<ChessMatchStartS2CPayload> TYPE =
             new Type<>(TwoDChessMod.id("chess_match_start"));
@@ -27,6 +28,7 @@ public record ChessMatchStartS2CPayload(
                         buf.writeLong(p.blackTimeMs);
                         buf.writeLong(p.incrementMs);
                         buf.writeLong(p.lastMoveServerTimestamp);
+                        buf.writeUtf(p.timeControlId);
                     },
                     buf -> new ChessMatchStartS2CPayload(
                             buf.readUtf(),
@@ -35,7 +37,8 @@ public record ChessMatchStartS2CPayload(
                             buf.readLong(),
                             buf.readLong(),
                             buf.readLong(),
-                            buf.readLong()
+                            buf.readLong(),
+                            buf.readUtf()
                     )
             );
 

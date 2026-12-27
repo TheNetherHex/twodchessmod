@@ -2,6 +2,7 @@ package io.github.hex00.twodchessmod.client;
 
 import com.github.bhlangonijr.chesslib.Side;
 import com.mojang.blaze3d.platform.InputConstants;
+import io.github.hex00.twodchessmod.chess.MatchStatus;
 import io.github.hex00.twodchessmod.network.*;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -16,6 +17,12 @@ import org.lwjgl.glfw.GLFW;
 import io.github.hex00.twodchessmod.network.ChessIgnoreSyncS2CPayload;
 import io.github.hex00.twodchessmod.network.SyncPrivacyC2SPayload;
 import net.minecraft.client.gui.components.toasts.SystemToast;
+import io.github.hex00.twodchessmod.TwoDChessMod;
+import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
+import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManager;
 
 
 public class TwoDChessModClient implements ClientModInitializer {
@@ -28,6 +35,22 @@ public class TwoDChessModClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		ChessConfig.get();
 		PieceThemeManager.ensureCustomDirAndReadme();
+		ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(
+				new SimpleSynchronousResourceReloadListener() {
+					@Override
+					public ResourceLocation getFabricId() {
+						return TwoDChessMod.id("client_textures_reload");
+					}
+
+					@Override
+					public void onResourceManagerReload(ResourceManager resourceManager) {
+						if (Minecraft.getInstance().getTextureManager() != null) {
+							PieceThemeManager.reload();
+							BotAvatars.reload();
+						}
+					}
+				}
+		);
 		GAME_STATE = new ChessGameState();
 
 		openBoardKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
@@ -129,7 +152,8 @@ public class TwoDChessModClient implements ClientModInitializer {
 						payload.whiteTimeMs(),
 						payload.blackTimeMs(),
 						payload.incrementMs(),
-						payload.lastMoveServerTimestamp()
+						payload.lastMoveServerTimestamp(),
+						payload.timeControlId()
 				);
 				client.setScreen(new ChessScreen(GAME_STATE));
 			});
@@ -159,7 +183,7 @@ public class TwoDChessModClient implements ClientModInitializer {
 				);
 
 				if (!(client.screen instanceof ChessScreen) && client.player != null) {
-					if ("PLAYING".equals(payload.statusCode())
+					if (MatchStatus.PLAYING.name().equals(payload.statusCode())
 							&& GAME_STATE.isOnlineMatchActive()
 							&& !GAME_STATE.isSpectating()
 							&& GAME_STATE.getBoard().getSideToMove() == GAME_STATE.getOnlineMySide()) {
@@ -167,7 +191,7 @@ public class TwoDChessModClient implements ClientModInitializer {
 								Component.translatable("message.twodchessmod.your_turn_actionbar"),
 								true
 						);
-					} else if (!"PLAYING".equals(payload.statusCode())) {
+					} else if (!MatchStatus.PLAYING.name().equals(payload.statusCode())) {
 						client.player.displayClientMessage(
 								Component.translatable("message.twodchessmod.match_ended_actionbar"),
 								true

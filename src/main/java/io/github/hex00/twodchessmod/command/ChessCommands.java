@@ -9,7 +9,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.commands.SharedSuggestionProvider;
 
 import java.util.Arrays;
 
@@ -122,44 +121,44 @@ public final class ChessCommands {
                                             context.getSource()
                                     );
                                 })
-                                .then(Commands.literal("spectate")
-                                        .then(Commands.argument("player", EntityArgument.player())
-                                                .executes(context -> {
-                                                    ServerPlayer spectator = context.getSource().getPlayerOrException();
-                                                    ServerPlayer target = EntityArgument.getPlayer(context, "player");
-                                                    return ChessServerManager.spectate(
-                                                            context.getSource().getServer(),
-                                                            spectator,
-                                                            target,
-                                                            context.getSource()
-                                                    );
-                                                })
-                                        )
-                                )
-                                .then(Commands.literal("leavespectate")
+                        )
+                        .then(Commands.literal("spectate")
+                                .then(Commands.argument("player", EntityArgument.player())
                                         .executes(context -> {
                                             ServerPlayer spectator = context.getSource().getPlayerOrException();
-                                            ChessServerManager.leaveSpectate(context.getSource().getServer(), spectator);
-                                            return 1;
+                                            ServerPlayer target = EntityArgument.getPlayer(context, "player");
+                                            return ChessServerManager.spectate(
+                                                    context.getSource().getServer(),
+                                                    spectator,
+                                                    target,
+                                                    context.getSource()
+                                            );
                                         })
                                 )
-                                .then(Commands.literal("ignore")
-                                        .then(Commands.argument("player", StringArgumentType.word())
-                                                .suggests((context, builder) -> SharedSuggestionProvider.suggest(
-                                                        context.getSource().getServer().getPlayerNames(),
-                                                        builder
-                                                ))
-                                                .executes(context -> {
-                                                    ServerPlayer player = context.getSource().getPlayerOrException();
-                                                    String targetName = StringArgumentType.getString(context, "player");
-                                                    return ChessServerManager.toggleIgnore(
-                                                            context.getSource().getServer(),
-                                                            player,
-                                                            targetName,
-                                                            context.getSource()
-                                                    );
-                                                })
-                                        )
+                        )
+                        .then(Commands.literal("leavespectate")
+                                .executes(context -> {
+                                    ServerPlayer spectator = context.getSource().getPlayerOrException();
+                                    ChessServerManager.leaveSpectate(context.getSource().getServer(), spectator);
+                                    return 1;
+                                })
+                        )
+                        .then(Commands.literal("ignore")
+                                .then(Commands.argument("player", StringArgumentType.word())
+                                        .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                                                context.getSource().getServer().getPlayerNames(),
+                                                builder
+                                        ))
+                                        .executes(context -> {
+                                            ServerPlayer player = context.getSource().getPlayerOrException();
+                                            String targetName = StringArgumentType.getString(context, "player");
+                                            return ChessServerManager.toggleIgnore(
+                                                    context.getSource().getServer(),
+                                                    player,
+                                                    targetName,
+                                                    context.getSource()
+                                            );
+                                        })
                                 )
                         )
         );

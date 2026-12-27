@@ -118,4 +118,27 @@ public final class ChessNotationHelper {
             default -> 'P';
         };
     }
+
+    public static String formatSan(Board boardBefore, Move move, boolean isCapture, boolean check, boolean mate) {
+        return formatSanBase(boardBefore, move, isCapture) + (mate ? "#" : (check ? "+" : ""));
+    }
+
+    public static Piece getPromotionPiece(com.github.bhlangonijr.chesslib.Side side, PieceType type) {
+        if (side == com.github.bhlangonijr.chesslib.Side.WHITE) {
+            return switch (type) {
+                case QUEEN -> Piece.WHITE_QUEEN;
+                case ROOK -> Piece.WHITE_ROOK;
+                case BISHOP -> Piece.WHITE_BISHOP;
+                case KNIGHT -> Piece.WHITE_KNIGHT;
+                default -> Piece.WHITE_QUEEN;
+            };
+        }
+        return switch (type) {
+            case QUEEN -> Piece.BLACK_QUEEN;
+            case ROOK -> Piece.BLACK_ROOK;
+            case BISHOP -> Piece.BLACK_BISHOP;
+            case KNIGHT -> Piece.BLACK_KNIGHT;
+            default -> Piece.BLACK_QUEEN;
+        };
+    }
 }

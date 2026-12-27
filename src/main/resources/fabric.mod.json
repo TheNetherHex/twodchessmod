@@ -3,15 +3,15 @@
 	"id": "twodchessmod",
 	"version": "${version}",
 	"name": "2D Chess Mod",
-	"description": "This is an example description! Tell everyone what your mod is about!",
+	"description": "The mod adds chess to Minecraft!",
 	"authors": [
 		"hex00"
 	],
 	"contact": {
-		"homepage": "https://fabricmc.net/",
-		"sources": "https://github.com/FabricMC/fabric-example-mod"
+		"homepage": "",
+		"sources": ""
 	},
-	"license": "CC0-1.0",
+	"license": "MIT",
 	"icon": "assets/twodchessmod/icon.png",
 	"environment": "*",
 	"entrypoints": {
