@@ -161,5 +161,19 @@
   "gui.twodchessmod.player_status_vanilla": "No Mod",
   "gui.twodchessmod.action_invite": "Invite",
   "gui.twodchessmod.action_watch": "Watch",
-  "message.twodchessmod.target_not_in_match": "Player %s is not in an active chess match."
+  "message.twodchessmod.target_not_in_match": "Player %s is not in an active chess match.",
+  "privacy.twodchessmod.normal": "Normal (All except ignored)",
+  "privacy.twodchessmod.whitelist": "Whitelist only",
+  "config.twodchessmod.cat.privacy": "Privacy & Invites",
+  "config.twodchessmod.invite_privacy_mode": "Incoming Invites",
+  "config.twodchessmod.ignored_players": "Ignored Players",
+  "config.twodchessmod.whitelist_players": "Whitelist Players",
+  "gui.twodchessmod.player_status_ignored": "Ignored",
+  "gui.twodchessmod.action_ignore": "Ignore",
+  "gui.twodchessmod.action_unblock": "Unblock",
+  "message.twodchessmod.invite_cooldown": "Please wait %s s before sending another challenge.",
+  "message.twodchessmod.target_not_accepting_invites": "Player is not accepting chess invitations.",
+  "message.twodchessmod.cannot_ignore_self": "You cannot ignore yourself.",
+  "message.twodchessmod.player_ignored": "%s added to your ignore list.",
+  "message.twodchessmod.player_unignored": "%s removed from your ignore list."
 }

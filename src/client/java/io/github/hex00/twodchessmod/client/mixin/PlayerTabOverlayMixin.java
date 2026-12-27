@@ -10,6 +10,7 @@ import net.minecraft.client.gui.components.PlayerTabOverlay;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.scores.DisplaySlot;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -24,7 +25,7 @@ public class PlayerTabOverlayMixin {
 			return;
 		}
 		if (TwoDChessModClient.GAME_STATE.hasServerModPlayer(playerInfo.getProfile().getId())) {
-			cir.setReturnValue(Component.literal("   ").append(cir.getReturnValue()));
+			cir.setReturnValue(cir.getReturnValue().copy().append("   "));
 		}
 	}
 
@@ -49,9 +50,19 @@ public class PlayerTabOverlayMixin {
 		}
 
 		Minecraft mc = Minecraft.getInstance();
-		ClientPacketListener conn = mc.getConnection();
-		boolean showHeads = mc.isLocalServer() || (conn != null && conn.getConnection().isEncrypted());
-		int pawnBoxX = x + (showHeads ? 9 : 0) + 1;
+		boolean hasScoreboard = mc.level != null
+				&& mc.level.getScoreboard().getDisplayObjective(DisplaySlot.LIST) != null;
+
+		int pawnBoxX;
+		if (!hasScoreboard) {
+			pawnBoxX = x + width - 21;
+		} else {
+			ClientPacketListener conn = mc.getConnection();
+			boolean showHeads = mc.isLocalServer() || (conn != null && conn.getConnection().isEncrypted());
+			Component fullName = ((PlayerTabOverlay) (Object) this).getNameForDisplay(playerInfo);
+			int baseNameW = Math.max(0, mc.font.width(fullName) - mc.font.width("   "));
+			pawnBoxX = x + (showHeads ? 9 : 0) + baseNameW + 2;
+		}
 
 		float scale = Math.min(8.0f / sprite.width(), 8.0f / sprite.height());
 		int dw = Math.max(1, Math.round(sprite.width() * scale));

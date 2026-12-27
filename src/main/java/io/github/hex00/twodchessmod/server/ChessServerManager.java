@@ -25,6 +25,7 @@ import io.github.hex00.twodchessmod.network.PlayerListSyncS2CPayload;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import io.github.hex00.twodchessmod.network.ChessIgnoreSyncS2CPayload;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,6 +37,14 @@ import java.util.concurrent.ThreadLocalRandom;
 
 public final class ChessServerManager {
     private static final long INVITE_TTL_MILLIS = 60_000L;
+    private static final long INVITE_TARGET_COOLDOWN_MS = 25_000L;
+    private static final long INVITE_GLOBAL_COOLDOWN_MS = 5_000L;
+
+    private static final class PrivacyData {
+        boolean whitelistMode = false;
+        final Set<String> ignoredLower = new HashSet<>();
+        final Set<String> whitelistLower = new HashSet<>();
+    }
 
     private record InviteKey(UUID inviterId, UUID targetId) {
     }
@@ -89,11 +98,17 @@ public final class ChessServerManager {
     private static final Map<UUID, ActiveMatch> SPECTATING_MATCHES = new HashMap<>();
     private static final UUID EMPTY_UUID = new UUID(0L, 0L);
     private static int pendingSyncTicks = -1;
+    private static final Map<UUID, Long> LAST_INVITE_GLOBAL = new HashMap<>();
+    private static final Map<InviteKey, Long> LAST_INVITE_TO_TARGET = new HashMap<>();
+    private static final Map<UUID, PrivacyData> PRIVACY_SETTINGS = new HashMap<>();
 
     private ChessServerManager() {
     }
 
     public static void clearAll() {
+        LAST_INVITE_GLOBAL.clear();
+        LAST_INVITE_TO_TARGET.clear();
+        PRIVACY_SETTINGS.clear();
         SPECTATING_MATCHES.clear(); pendingSyncTicks = -1;
         ACTIVE_MATCHES.clear();
         PENDING_INVITES.clear();
@@ -131,6 +146,77 @@ public final class ChessServerManager {
 
     public static void schedulePlayerListSync() {
         pendingSyncTicks = 3;
+    }
+
+    public static void updatePrivacySettings(
+            ServerPlayer player,
+            boolean whitelistMode,
+            List<String> ignoredPlayers,
+            List<String> whitelistPlayers
+    ) {
+        if (player == null) {
+            return;
+        }
+        PrivacyData data = PRIVACY_SETTINGS.computeIfAbsent(player.getUUID(), id -> new PrivacyData());
+        data.whitelistMode = whitelistMode;
+        data.ignoredLower.clear();
+        if (ignoredPlayers != null) {
+            for (String s : ignoredPlayers) {
+                if (s != null && !s.isBlank()) {
+                    data.ignoredLower.add(s.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        data.whitelistLower.clear();
+        if (whitelistPlayers != null) {
+            for (String s : whitelistPlayers) {
+                if (s != null && !s.isBlank()) {
+                    data.whitelistLower.add(s.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+    }
+
+    public static int toggleIgnore(
+            MinecraftServer server,
+            ServerPlayer player,
+            String targetName,
+            CommandSourceStack source
+    ) {
+        String trimmed = targetName == null ? "" : targetName.trim();
+        if (trimmed.isEmpty()) {
+            reportFailure(player, source, "message.twodchessmod.enter_nickname", "Enter player nickname.", "");
+            return 0;
+        }
+        if (trimmed.equalsIgnoreCase(player.getScoreboardName())) {
+            reportFailure(player, source, "message.twodchessmod.cannot_ignore_self", "You cannot ignore yourself.", "");
+            return 0;
+        }
+
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        PrivacyData data = PRIVACY_SETTINGS.computeIfAbsent(player.getUUID(), id -> new PrivacyData());
+        boolean nowIgnored;
+        if (data.ignoredLower.contains(lower)) {
+            data.ignoredLower.remove(lower);
+            nowIgnored = false;
+        } else {
+            data.ignoredLower.add(lower);
+            nowIgnored = true;
+        }
+
+        sendSafe(player, new ChessIgnoreSyncS2CPayload(lower, nowIgnored));
+
+        Component msg = Component.translatableWithFallback(
+                nowIgnored ? "message.twodchessmod.player_ignored" : "message.twodchessmod.player_unignored",
+                nowIgnored ? "%s added to your ignore list." : "%s removed from your ignore list.",
+                trimmed
+        );
+        if (source != null) {
+            source.sendSuccess(() -> msg, false);
+        } else {
+            player.sendSystemMessage(msg);
+        }
+        return 1;
     }
 
     public static void sendPlayerList(MinecraftServer server, ServerPlayer target) {
@@ -299,8 +385,38 @@ public final class ChessServerManager {
             return 0;
         }
 
-        TimeControl tc = timeControl != null ? timeControl : TimeControl.UNLIMITED;
+
+
+        PrivacyData targetPrivacy = PRIVACY_SETTINGS.get(target.getUUID());
+        if (targetPrivacy != null) {
+            String inviterLower = inviter.getScoreboardName().toLowerCase(Locale.ROOT);
+            boolean blocked = targetPrivacy.ignoredLower.contains(inviterLower)
+                    || (targetPrivacy.whitelistMode && !targetPrivacy.whitelistLower.contains(inviterLower));
+            if (blocked) {
+                reportFailure(inviter, source, "message.twodchessmod.target_not_accepting_invites",
+                        "Player is not accepting chess invitations.", "");
+                return 0;
+            }
+        }
+
+        long now = System.currentTimeMillis();
         InviteKey key = new InviteKey(inviter.getUUID(), target.getUUID());
+        Long lastToTarget = LAST_INVITE_TO_TARGET.get(key);
+        long targetRemainMs = (lastToTarget != null) ? (INVITE_TARGET_COOLDOWN_MS - (now - lastToTarget)) : 0L;
+        Long lastGlobal = LAST_INVITE_GLOBAL.get(inviter.getUUID());
+        long globalRemainMs = (lastGlobal != null) ? (INVITE_GLOBAL_COOLDOWN_MS - (now - lastGlobal)) : 0L;
+        long remainMs = Math.max(targetRemainMs, globalRemainMs);
+        if (remainMs > 0L) {
+            long remainSec = Math.max(1L, (remainMs + 999L) / 1000L);
+            reportFailure(inviter, source, "message.twodchessmod.invite_cooldown",
+                    "Please wait %s s before sending another challenge.", String.valueOf(remainSec));
+            return 0;
+        }
+
+        LAST_INVITE_GLOBAL.put(inviter.getUUID(), now);
+        LAST_INVITE_TO_TARGET.put(key, now);
+
+        TimeControl tc = timeControl != null ? timeControl : TimeControl.UNLIMITED;
         PENDING_INVITES.put(key, new PendingInvite(
                 inviter.getUUID(),
                 inviter.getScoreboardName(),
@@ -817,6 +933,8 @@ public final class ChessServerManager {
     }
 
     public static void onPlayerDisconnect(MinecraftServer server, ServerPlayer player) {
+        PRIVACY_SETTINGS.remove(player.getUUID());
+        LAST_INVITE_GLOBAL.remove(player.getUUID());
         leaveSpectate(server, player);
         removeInvitesInvolving(player.getUUID());
 

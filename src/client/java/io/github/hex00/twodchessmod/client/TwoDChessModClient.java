@@ -2,21 +2,20 @@ package io.github.hex00.twodchessmod.client;
 
 import com.github.bhlangonijr.chesslib.Side;
 import com.mojang.blaze3d.platform.InputConstants;
-import io.github.hex00.twodchessmod.network.ChessDrawOfferS2CPayload;
-import io.github.hex00.twodchessmod.network.ChessErrorS2CPayload;
-import io.github.hex00.twodchessmod.network.ChessMatchStartS2CPayload;
-import io.github.hex00.twodchessmod.network.ChessMatchUpdateS2CPayload;
-import io.github.hex00.twodchessmod.network.ChessSpectateStartS2CPayload;
-import io.github.hex00.twodchessmod.network.PlayerListSyncS2CPayload;
+import io.github.hex00.twodchessmod.network.*;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.C2SPlayChannelEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
+import io.github.hex00.twodchessmod.network.ChessIgnoreSyncS2CPayload;
+import io.github.hex00.twodchessmod.network.SyncPrivacyC2SPayload;
+
 
 public class TwoDChessModClient implements ClientModInitializer {
 	public static ChessGameState GAME_STATE;
@@ -48,10 +47,23 @@ public class TwoDChessModClient implements ClientModInitializer {
 			GAME_STATE.clearServerPlayerCache();
 		});
 
+		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> sendPrivacySync());
+		C2SPlayChannelEvents.REGISTER.register((handler, sender, client, channels) -> {
+			if (channels.contains(SyncPrivacyC2SPayload.TYPE.id())) {
+				client.execute(TwoDChessModClient::sendPrivacySync);
+			}
+		});
+
 		registerClientReceivers();
 	}
 
+
 	private void registerClientReceivers() {
+		ClientPlayNetworking.registerGlobalReceiver(ChessIgnoreSyncS2CPayload.TYPE, (payload, context) -> {
+			Minecraft client = context.client();
+			client.execute(() -> ChessConfig.get().setPlayerIgnored(payload.playerName(), payload.ignored()));
+		});
+
 		ClientPlayNetworking.registerGlobalReceiver(PlayerListSyncS2CPayload.TYPE, (payload, context) -> {
 			Minecraft client = context.client();
 			client.execute(() -> GAME_STATE.applyPlayerListSync(payload.players()));
@@ -136,5 +148,16 @@ public class TwoDChessModClient implements ClientModInitializer {
 				}
 			});
 		});
+	}
+	public static void sendPrivacySync() {
+		if (!ClientPlayNetworking.canSend(SyncPrivacyC2SPayload.TYPE)) {
+			return;
+		}
+		ChessConfig cfg = ChessConfig.get();
+		ClientPlayNetworking.send(new SyncPrivacyC2SPayload(
+				cfg.getInvitePrivacyMode() == ChessConfig.InvitePrivacyMode.WHITELIST,
+				cfg.getIgnoredPlayers(),
+				cfg.getWhitelistPlayers()
+		));
 	}
 }

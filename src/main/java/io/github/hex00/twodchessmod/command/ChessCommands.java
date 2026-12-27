@@ -9,6 +9,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.commands.SharedSuggestionProvider;
 
 import java.util.Arrays;
 
@@ -141,6 +142,24 @@ public final class ChessCommands {
                                             ChessServerManager.leaveSpectate(context.getSource().getServer(), spectator);
                                             return 1;
                                         })
+                                )
+                                .then(Commands.literal("ignore")
+                                        .then(Commands.argument("player", StringArgumentType.word())
+                                                .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                                                        context.getSource().getServer().getPlayerNames(),
+                                                        builder
+                                                ))
+                                                .executes(context -> {
+                                                    ServerPlayer player = context.getSource().getPlayerOrException();
+                                                    String targetName = StringArgumentType.getString(context, "player");
+                                                    return ChessServerManager.toggleIgnore(
+                                                            context.getSource().getServer(),
+                                                            player,
+                                                            targetName,
+                                                            context.getSource()
+                                                    );
+                                                })
+                                        )
                                 )
                         )
         );

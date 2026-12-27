@@ -10,6 +10,7 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.*;
 
 public final class ChessConfig {
     public enum CoordinateMode {
@@ -51,6 +52,21 @@ public final class ChessConfig {
         }
     }
 
+    public enum InvitePrivacyMode {
+        NORMAL("privacy.twodchessmod.normal"),
+        WHITELIST("privacy.twodchessmod.whitelist");
+
+        private final String translationKey;
+
+        InvitePrivacyMode(String translationKey) {
+            this.translationKey = translationKey;
+        }
+
+        public String getTranslationKey() {
+            return translationKey;
+        }
+    }
+
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("twodchessmod.json");
     private static final ChessConfig INSTANCE = new ChessConfig();
@@ -72,6 +88,10 @@ public final class ChessConfig {
         String defaultBotDifficulty = BotDifficulty.AMATEUR.name();
         String botDifficulty;
         int botTimeLimitMs = 2000;
+        String invitePrivacyMode = InvitePrivacyMode.NORMAL.name();
+        List<String> ignoredPlayers = new ArrayList<>();
+        List<String> whitelistPlayers = new ArrayList<>();
+
     }
 
     private BoardTheme boardTheme = BoardTheme.CLASSIC;
@@ -89,6 +109,9 @@ public final class ChessConfig {
     private float soundVolume = 0.70f;
     private BotDifficulty defaultBotDifficulty = BotDifficulty.AMATEUR;
     private int botTimeLimitMs = 2000;
+    private InvitePrivacyMode invitePrivacyMode = InvitePrivacyMode.NORMAL;
+    private List<String> ignoredPlayers = new ArrayList<>();
+    private List<String> whitelistPlayers = new ArrayList<>();
 
     private boolean loaded = false;
 
@@ -139,6 +162,9 @@ public final class ChessConfig {
                 }
 
                 this.botTimeLimitMs = clampInt(data.botTimeLimitMs, 500, 5000);
+                this.invitePrivacyMode = parseEnum(InvitePrivacyMode.class, data.invitePrivacyMode, InvitePrivacyMode.NORMAL);
+                this.ignoredPlayers = normalizeNameList(data.ignoredPlayers);
+                this.whitelistPlayers = normalizeNameList(data.whitelistPlayers);
             }
         } catch (Exception e) {
             TwoDChessMod.LOGGER.warn("Failed to load config from {}", CONFIG_PATH, e);
@@ -183,6 +209,11 @@ public final class ChessConfig {
         data.soundVolume = this.soundVolume;
         data.defaultBotDifficulty = this.defaultBotDifficulty.name();
         data.botTimeLimitMs = this.botTimeLimitMs;
+        this.ignoredPlayers = normalizeNameList(this.ignoredPlayers);
+        this.whitelistPlayers = normalizeNameList(this.whitelistPlayers);
+        data.invitePrivacyMode = this.invitePrivacyMode.name();
+        data.ignoredPlayers = new ArrayList<>(this.ignoredPlayers);
+        data.whitelistPlayers = new ArrayList<>(this.whitelistPlayers);
 
         try {
             Files.createDirectories(CONFIG_PATH.getParent());
@@ -335,4 +366,70 @@ public final class ChessConfig {
     public void setBotTimeLimitMs(int botTimeLimitMs) {
         this.botTimeLimitMs = clampInt(botTimeLimitMs, 500, 5000);
     }
+
+    private static List<String> normalizeNameList(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Set<String> unique = new LinkedHashSet<>();
+        for (String item : raw) {
+            if (item != null && !item.isBlank()) {
+                unique.add(item.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        return new ArrayList<>(unique);
+    }
+
+    public InvitePrivacyMode getInvitePrivacyMode() {
+        return invitePrivacyMode;
+    }
+
+    public void setInvitePrivacyMode(InvitePrivacyMode invitePrivacyMode) {
+        this.invitePrivacyMode = invitePrivacyMode != null ? invitePrivacyMode : InvitePrivacyMode.NORMAL;
+    }
+
+    public List<String> getIgnoredPlayers() {
+        return new ArrayList<>(ignoredPlayers);
+    }
+
+    public void setIgnoredPlayers(List<String> ignoredPlayers) {
+        this.ignoredPlayers = normalizeNameList(ignoredPlayers);
+    }
+
+    public List<String> getWhitelistPlayers() {
+        return new ArrayList<>(whitelistPlayers);
+    }
+
+    public void setWhitelistPlayers(List<String> whitelistPlayers) {
+        this.whitelistPlayers = normalizeNameList(whitelistPlayers);
+    }
+
+    public boolean isPlayerIgnored(String name) {
+        if (name == null || name.isBlank()) {
+            return false;
+        }
+        return ignoredPlayers.contains(name.trim().toLowerCase(Locale.ROOT));
+    }
+
+    public boolean setPlayerIgnored(String name, boolean ignored) {
+        if (name == null || name.isBlank()) {
+            return false;
+        }
+        String lower = name.trim().toLowerCase(Locale.ROOT);
+        if (ignored) {
+            if (!ignoredPlayers.contains(lower)) {
+                ignoredPlayers.add(lower);
+            }
+        } else {
+            ignoredPlayers.remove(lower);
+        }
+        save();
+        return ignored;
+    }
+
+    public boolean toggleIgnoredPlayer(String name) {
+        boolean nowIgnored = !isPlayerIgnored(name);
+        return setPlayerIgnored(name, nowIgnored);
+    }
+
 }

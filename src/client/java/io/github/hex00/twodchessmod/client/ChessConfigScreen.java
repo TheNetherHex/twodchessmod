@@ -5,8 +5,11 @@ import me.shedaniel.clothconfig2.api.ConfigCategory;
 import me.shedaniel.clothconfig2.api.ConfigEntryBuilder;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public final class ChessConfigScreen {
     private ChessConfigScreen() {
@@ -18,7 +21,10 @@ public final class ChessConfigScreen {
         ConfigBuilder builder = ConfigBuilder.create()
                 .setParentScreen(parent)
                 .setTitle(Component.translatable("config.twodchessmod.title"))
-                .setSavingRunnable(config::save);
+                .setSavingRunnable(() -> {
+                    config.save();
+                    TwoDChessModClient.sendPrivacySync();
+                });
 
         ConfigEntryBuilder entries = builder.entryBuilder();
 
@@ -140,6 +146,33 @@ public final class ChessConfigScreen {
                 .setDefaultValue(2000)
                 .setTextGetter(val -> Component.literal(val + " ms"))
                 .setSaveConsumer(config::setBotTimeLimitMs)
+                .build());
+
+
+        // Вкладка 4: Приватность и приглашения
+        ConfigCategory privacy = builder.getOrCreateCategory(Component.translatable("config.twodchessmod.cat.privacy"));
+
+        privacy.addEntry(entries.startEnumSelector(
+                        Component.translatable("config.twodchessmod.invite_privacy_mode"),
+                        ChessConfig.InvitePrivacyMode.class,
+                        config.getInvitePrivacyMode())
+                .setDefaultValue(ChessConfig.InvitePrivacyMode.NORMAL)
+                .setEnumNameProvider(e -> Component.translatable(((ChessConfig.InvitePrivacyMode) e).getTranslationKey()))
+                .setSaveConsumer(config::setInvitePrivacyMode)
+                .build());
+
+        privacy.addEntry(entries.startStrList(
+                        Component.translatable("config.twodchessmod.ignored_players"),
+                        config.getIgnoredPlayers())
+                .setDefaultValue(List.of())
+                .setSaveConsumer(config::setIgnoredPlayers)
+                .build());
+
+        privacy.addEntry(entries.startStrList(
+                        Component.translatable("config.twodchessmod.whitelist_players"),
+                        config.getWhitelistPlayers())
+                .setDefaultValue(List.of())
+                .setSaveConsumer(config::setWhitelistPlayers)
                 .build());
 
         return builder.build();

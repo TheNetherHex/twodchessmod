@@ -161,5 +161,19 @@
   "gui.twodchessmod.player_status_vanilla": "Без мода",
   "gui.twodchessmod.action_invite": "Вызвать",
   "gui.twodchessmod.action_watch": "Смотреть",
-  "message.twodchessmod.target_not_in_match": "Игрок %s сейчас не участвует в активной партии."
+  "message.twodchessmod.target_not_in_match": "Игрок %s сейчас не участвует в активной партии.",
+  "privacy.twodchessmod.normal": "Обычный (все, кроме игнора)",
+  "privacy.twodchessmod.whitelist": "Только Whitelist",
+  "config.twodchessmod.cat.privacy": "Приватность и вызовы",
+  "config.twodchessmod.invite_privacy_mode": "Входящие вызовы",
+  "config.twodchessmod.ignored_players": "Игнорируемые игроки",
+  "config.twodchessmod.whitelist_players": "Белый список (Whitelist)",
+  "gui.twodchessmod.player_status_ignored": "Игнор",
+  "gui.twodchessmod.action_ignore": "Игнор",
+  "gui.twodchessmod.action_unblock": "Разблок",
+  "message.twodchessmod.invite_cooldown": "Подождите %s сек. перед следующим вызовом.",
+  "message.twodchessmod.target_not_accepting_invites": "Игрок не принимает приглашения в шахматы.",
+  "message.twodchessmod.cannot_ignore_self": "Нельзя добавить в игнор самого себя.",
+  "message.twodchessmod.player_ignored": "Игрок %s добавлен в игнор-лист.",
+  "message.twodchessmod.player_unignored": "Игрок %s убран из игнор-листа."
 }

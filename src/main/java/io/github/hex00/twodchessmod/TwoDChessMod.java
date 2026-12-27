@@ -29,6 +29,8 @@ import io.github.hex00.twodchessmod.network.PlayerListSyncS2CPayload;
 import io.github.hex00.twodchessmod.network.RequestPlayerListC2SPayload;
 import io.github.hex00.twodchessmod.network.SpectateRequestC2SPayload;
 import net.fabricmc.fabric.api.networking.v1.S2CPlayChannelEvents;
+import io.github.hex00.twodchessmod.network.ChessIgnoreSyncS2CPayload;
+import io.github.hex00.twodchessmod.network.SyncPrivacyC2SPayload;
 
 public class TwoDChessMod implements ModInitializer {
 	public static final String MOD_ID = "twodchessmod";
@@ -66,6 +68,8 @@ public class TwoDChessMod implements ModInitializer {
 	}
 
 	private void registerPayloads() {
+		PayloadTypeRegistry.playC2S().register(SyncPrivacyC2SPayload.TYPE, SyncPrivacyC2SPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(ChessIgnoreSyncS2CPayload.TYPE, ChessIgnoreSyncS2CPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(ChessInviteC2SPayload.TYPE, ChessInviteC2SPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(ChessInviteResponseC2SPayload.TYPE, ChessInviteResponseC2SPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(ChessMoveC2SPayload.TYPE, ChessMoveC2SPayload.CODEC);
@@ -86,6 +90,14 @@ public class TwoDChessMod implements ModInitializer {
 	}
 
 	private void registerServerReceivers() {
+		ServerPlayNetworking.registerGlobalReceiver(SyncPrivacyC2SPayload.TYPE, (payload, context) ->
+				ChessServerManager.updatePrivacySettings(
+						context.player(),
+						payload.whitelistMode(),
+						payload.ignoredPlayers(),
+						payload.whitelistPlayers()
+				)
+		);
 		ServerPlayNetworking.registerGlobalReceiver(ChessInviteC2SPayload.TYPE, (payload, context) ->
 				ChessServerManager.inviteByName(
 						context.server(),

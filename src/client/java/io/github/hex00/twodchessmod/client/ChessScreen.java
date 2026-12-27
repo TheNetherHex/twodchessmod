@@ -102,7 +102,13 @@ public class ChessScreen extends Screen {
         VANILLA
     }
 
-    private record PlayerActionHitbox(int x, int y, int w, int h, String playerName, boolean isSpectate) {
+    private enum PlayerActionType {
+        INVITE,
+        SPECTATE,
+        TOGGLE_IGNORE
+    }
+
+    private record PlayerActionHitbox(int x, int y, int w, int h, String playerName, PlayerActionType action) {
     }
 
     private PlayerFilter playerFilter = PlayerFilter.ALL;
@@ -1172,9 +1178,28 @@ public class ChessScreen extends Screen {
             guiGraphics.fill(menuX, ry, menuX + menuWidth, ry + rowH - 2, COLOR_PANEL_DARK);
             guiGraphics.fill(menuX, ry + rowH - 2, menuX + menuWidth, ry + rowH - 1, COLOR_PANEL_BORDER);
 
-            int iconX = menuX + 3;
-            int iconY = ry + 3;
+            boolean isSelf = selfUuid != null && selfUuid.equals(entry.uuid());
+            boolean ignored = !isSelf && ChessConfig.get().isPlayerIgnored(entry.name());
+            boolean inGame = entry.status() == PlayerListSyncS2CPayload.ChessStatus.IN_GAME;
+
+            Component statusComp = Component.translatable(ignored
+                    ? "gui.twodchessmod.player_status_ignored"
+                    : (!entry.hasMod()
+                       ? "gui.twodchessmod.player_status_vanilla"
+                       : (inGame ? "gui.twodchessmod.player_status_ingame" : "gui.twodchessmod.player_status_lobby")));
+            int statusColor = ignored ? COLOR_WARNING : (!entry.hasMod() ? 0xFF7D7A75 : (inGame ? 0xFFFFD54F : 0xFF9CE359));
+            int statusW = this.font.width(statusComp);
+            guiGraphics.drawString(this.font, statusComp, menuX + menuWidth - statusW - 3, ry + 3, statusColor, false);
+
+            int nameX = menuX + 3;
+            int pawnReserve = entry.hasMod() ? 11 : 0;
+            int maxNameW = Math.max(18, menuWidth - statusW - 9 - pawnReserve);
+            String displayName = this.font.plainSubstrByWidth(entry.name(), maxNameW);
+            guiGraphics.drawString(this.font, displayName, nameX, ry + 3, entry.hasMod() ? COLOR_INFO : COLOR_MUTED, false);
+
             if (entry.hasMod() && pawnSprite != null && pawnSprite.width() > 0 && pawnSprite.height() > 0) {
+                int iconX = nameX + this.font.width(displayName) + 2;
+                int iconY = ry + 3;
                 RenderSystem.enableBlend();
                 RenderSystem.defaultBlendFunc();
                 RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -1183,41 +1208,46 @@ public class ChessScreen extends Screen {
                 int dh = Math.max(1, Math.round(pawnSprite.height() * sc));
                 guiGraphics.blit(pawnSprite.location(), iconX + (8 - dw) / 2, iconY + (8 - dh) / 2, 0, 0, dw, dh, dw, dh);
                 RenderSystem.disableBlend();
-            } else {
-                guiGraphics.drawString(this.font, "—", iconX, iconY, 0xFF666460, false);
             }
 
-            int nameX = iconX + 11;
-            String displayName = this.font.plainSubstrByWidth(entry.name(), Math.max(20, menuWidth - 16));
-            guiGraphics.drawString(this.font, displayName, nameX, ry + 3, entry.hasMod() ? COLOR_INFO : COLOR_MUTED, false);
+            if (!isSelf) {
+                int btnH = 10;
+                int btnY = ry + 13;
 
-            boolean inGame = entry.status() == PlayerListSyncS2CPayload.ChessStatus.IN_GAME;
-            Component statusComp = Component.translatable(!entry.hasMod()
-                    ? "gui.twodchessmod.player_status_vanilla"
-                    : (inGame ? "gui.twodchessmod.player_status_ingame" : "gui.twodchessmod.player_status_lobby"));
-            int statusColor = !entry.hasMod() ? 0xFF7D7A75 : (inGame ? 0xFFFFD54F : 0xFF9CE359);
-            guiGraphics.drawString(this.font, statusComp, menuX + 3, ry + 14, statusColor, false);
+                // Кнопка Игнор / Разблок справа на 2-й строке
+                Component igText = Component.translatable(ignored ? "gui.twodchessmod.action_unblock" : "gui.twodchessmod.action_ignore");
+                int igW = Math.min(menuWidth / 2, this.font.width(igText) + 8);
+                int igX = menuX + menuWidth - igW - 2;
+                boolean igHov = mouseX >= igX && mouseX < igX + igW && mouseY >= btnY && mouseY < btnY + btnH;
+                int igBorder = ignored ? 0xFF81B64C : 0xFFE04B4B;
+                int igBg = ignored ? (igHov ? 0xFF33472B : 0xFF283822) : (igHov ? 0xFF7A2828 : 0xFF521D1D);
+                guiGraphics.fill(igX, btnY, igX + igW, btnY + btnH, igBorder);
+                guiGraphics.fill(igX + 1, btnY + 1, igX + igW - 1, btnY + btnH - 1, igBg);
+                guiGraphics.drawCenteredString(this.font, igText, igX + igW / 2, btnY + 1, 0xFFFFFFFF);
+                this.playerActionHitboxes.add(new PlayerActionHitbox(igX, btnY, igW, btnH, entry.name(), PlayerActionType.TOGGLE_IGNORE));
 
-            boolean isSelf = selfUuid != null && selfUuid.equals(entry.uuid());
-            if (entry.hasMod() && !isSelf) {
-                boolean showWatch = inGame && !isSameActiveMatch(entry);
-                boolean showInvite = !inGame && !gameState.isOnlineMatchActive();
-                if (showWatch || showInvite) {
-                    Component actionText = Component.translatable(showWatch
-                            ? "gui.twodchessmod.action_watch"
-                            : "gui.twodchessmod.action_invite");
-                    int btnW = Math.min(menuWidth / 2 + 4, this.font.width(actionText) + 8);
-                    int btnH = 10;
-                    int btnX = menuX + menuWidth - btnW - 2;
-                    int btnY = ry + 13;
-                    boolean hov = mouseX >= btnX && mouseX < btnX + btnW && mouseY >= btnY && mouseY < btnY + btnH;
-
-                    int bg = showWatch ? (hov ? 0xFF284766 : 0xFF1D3248) : (hov ? 0xFF33472B : 0xFF283822);
-                    int border = showWatch ? 0xFF4D94DB : COLOR_ACTIVE_BORDER;
-                    guiGraphics.fill(btnX, btnY, btnX + btnW, btnY + btnH, border);
-                    guiGraphics.fill(btnX + 1, btnY + 1, btnX + btnW - 1, btnY + btnH - 1, bg);
-                    guiGraphics.drawCenteredString(this.font, actionText, btnX + btnW / 2, btnY + 1, 0xFFFFFFFF);
-                    this.playerActionHitboxes.add(new PlayerActionHitbox(btnX, btnY, btnW, btnH, entry.name(), showWatch));
+                // Кнопка Вызвать / Смотреть слева на 2-й строке
+                if (entry.hasMod() && !ignored) {
+                    boolean showWatch = inGame && !isSameActiveMatch(entry);
+                    boolean showInvite = !inGame && !gameState.isOnlineMatchActive();
+                    if (showWatch || showInvite) {
+                        Component actText = Component.translatable(showWatch
+                                ? "gui.twodchessmod.action_watch"
+                                : "gui.twodchessmod.action_invite");
+                        int maxActW = Math.max(24, igX - (menuX + 4));
+                        int actW = Math.min(maxActW, this.font.width(actText) + 8);
+                        int actX = menuX + 2;
+                        boolean actHov = mouseX >= actX && mouseX < actX + actW && mouseY >= btnY && mouseY < btnY + btnH;
+                        int actBg = showWatch ? (actHov ? 0xFF284766 : 0xFF1D3248) : (actHov ? 0xFF33472B : 0xFF283822);
+                        int actBorder = showWatch ? 0xFF4D94DB : COLOR_ACTIVE_BORDER;
+                        guiGraphics.fill(actX, btnY, actX + actW, btnY + btnH, actBorder);
+                        guiGraphics.fill(actX + 1, btnY + 1, actX + actW - 1, btnY + btnH - 1, actBg);
+                        guiGraphics.drawCenteredString(this.font, actText, actX + actW / 2, btnY + 1, 0xFFFFFFFF);
+                        this.playerActionHitboxes.add(new PlayerActionHitbox(
+                                actX, btnY, actW, btnH, entry.name(),
+                                showWatch ? PlayerActionType.SPECTATE : PlayerActionType.INVITE
+                        ));
+                    }
                 }
             }
         }
@@ -2620,10 +2650,13 @@ private static Component getModeOptionLabel(ChessGameState.GameMode mode) {
             for (PlayerActionHitbox hit : this.playerActionHitboxes) {
                 if (mouseX >= hit.x() && mouseX < hit.x() + hit.w()
                         && mouseY >= hit.y() && mouseY < hit.y() + hit.h()) {
-                    if (hit.isSpectate()) {
-                        gameState.requestSpectate(hit.playerName());
-                    } else {
-                        gameState.sendInvite(hit.playerName());
+                    switch (hit.action()) {
+                        case SPECTATE -> gameState.requestSpectate(hit.playerName());
+                        case INVITE -> gameState.sendInvite(hit.playerName());
+                        case TOGGLE_IGNORE -> {
+                            ChessConfig.get().toggleIgnoredPlayer(hit.playerName());
+                            TwoDChessModClient.sendPrivacySync();
+                        }
                     }
                     return true;
                 }
