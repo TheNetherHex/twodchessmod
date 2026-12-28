@@ -231,5 +231,8 @@
   "piece_theme.twodchessmod.maestrotheme": "Маэстро",
   "piece_theme.twodchessmod.meridatheme": "Мерида",
   "piece_theme.twodchessmod.papercuttheme": "Паперкат",
-  "piece_theme.twodchessmod.rhosgfxtheme": "RhosGFX"
+  "piece_theme.twodchessmod.rhosgfxtheme": "RhosGFX",
+  "config.twodchessmod.sound_pack": "Набор звуков",
+  "sound_pack.twodchessmod.chess": "Шахматы",
+  "sound_pack.twodchessmod.vanilla": "Minecraft"
 }
